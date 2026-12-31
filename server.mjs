@@ -148,7 +148,7 @@ const server = https.createServer(ensureCert(lanIps), (req, res) => {
     return;
   }
   const rel = (pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, ''));
-  if (rel.startsWith('certs') || rel.startsWith('.git') || rel.startsWith('.agent') || rel.startsWith('scripts') || BLOCKED.has(rel.toLowerCase())) {
+  if (rel.startsWith('certs') || rel.startsWith('.git') || rel.startsWith('.agent') || rel.startsWith('.impeccable') || rel.startsWith('scripts') || BLOCKED.has(rel.toLowerCase())) {
     res.writeHead(403); res.end('Forbidden'); return;
   }
   const fp = path.join(STATIC_DIR, rel);

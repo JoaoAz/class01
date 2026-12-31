@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Making Before Knowing · WebXR Live Stage</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='%23070a0f'/><circle cx='16' cy='16' r='10' fill='none' stroke='%23e2d4b7' stroke-width='2.5'/></svg>" />
   <script type="importmap">
@@ -85,6 +85,7 @@
       --font-mono: "IBM Plex Mono", Consolas, monospace;
       --shadow-card: 0 12px 32px rgba(0, 0, 0, 0.50);
       --shadow-modal: 0 20px 56px rgba(0, 0, 0, 0.68);
+      --hud-top-offset: 60px;
     }
 
     * { box-sizing: border-box; }
@@ -96,7 +97,8 @@
       font-family: var(--font-sans); font-size: 14px;
       -webkit-font-smoothing: antialiased;
     }
-    #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+    main { position: fixed; inset: 0; width: 100%; height: 100%; }
+    #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 
     /* Compact 13-inch friendly HUD frame (maximizes open 3D stage area) */
     .hud {
@@ -105,10 +107,25 @@
       padding: 14px 18px 16px; transition: opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1);
       user-select: none; -webkit-user-select: none;
     }
-    body.hud-hidden .hud { opacity: 0; }
+    body.hud-hidden .hud { opacity: 0; visibility: hidden; pointer-events: none; }
+    body.hud-hidden .hud * { pointer-events: none !important; }
+
+    .show-hud-btn {
+      position: fixed; right: 18px; bottom: 16px; z-index: 18;
+      background: var(--surface); border: 1px solid var(--border); color: var(--ink);
+      box-shadow: var(--shadow-card);
+    }
+    .return-host-btn {
+      position: fixed; left: 18px; top: var(--hud-top-offset); z-index: 18;
+      background: var(--surface-champ); border: 1px solid var(--champ); color: var(--champ);
+      font-weight: 600; box-shadow: var(--shadow-card);
+    }
+    .hidden { display: none !important; }
+
     .top-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
     .bottom-row { display: flex; justify-content: space-between; align-items: flex-end; gap: 14px; flex-wrap: wrap; }
     .group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; pointer-events: auto; }
+    .bar-sep { width: 1px; height: 20px; background: var(--border-soft); margin: 0 2px; flex: none; }
 
     .pill {
       background: var(--surface);
@@ -117,14 +134,12 @@
       font-family: var(--font-sans); font-size: 12px; font-weight: 500; line-height: 1.2;
       color: var(--ink-soft); font-variant-numeric: tabular-nums;
     }
-    .pill.interactive-on { border-color: var(--ok); color: var(--ok); background: var(--surface-coedit); }
     .pill.signal-on { border-color: var(--sky); color: var(--sky); background: var(--surface-signal); }
     .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
     .dot.live { background: var(--ok); }
-    .dot.host { background: var(--champ); }
-    .dot.warn { background: var(--champ); }
+    .dot.host { background: var(--ok); }
+    .dot.warn { background: var(--danger); }
     .role-badge { color: var(--champ); font-weight: 700; font-family: var(--font-mono); font-size: 12px; }
-    .role-badge.viewer { color: var(--champ); }
 
     button {
       font-family: var(--font-sans); font-size: 12px; font-weight: 500; line-height: 1.2;
@@ -135,24 +150,43 @@
       transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
       font-variant-numeric: tabular-nums;
     }
-    button:hover { background: var(--surface-elev); border-color: var(--border); color: var(--ink); }
+    button:hover:not(:disabled) { background: var(--surface-elev); border-color: var(--border); color: var(--ink); }
     button:focus-visible, input:focus-visible { outline: 2px solid var(--champ); outline-offset: 2px; }
     button.active { background: var(--surface-signal); border-color: var(--sky); color: var(--sky); }
     button.scene-active { background: var(--surface-champ); border-color: var(--champ); color: var(--champ); font-weight: 600; }
-    button.mode-coedit { background: var(--surface-coedit); border-color: var(--ok); color: var(--ok); }
     button.mode-signal { background: var(--surface-signal); border-color: var(--sky); color: var(--sky); }
     button.sound-on { background: var(--surface-champ); border-color: var(--champ); color: var(--champ); }
     button.xr-primary {
       background: var(--champ); color: var(--bg); border-color: var(--champ);
       font-weight: 600; padding: 7px 13px;
     }
-    button.xr-primary:hover { background: var(--champ-hover); border-color: var(--champ-hover); color: var(--bg); }
+    button.xr-primary:hover:not(:disabled) { background: var(--champ-hover); border-color: var(--champ-hover); color: var(--bg); }
     button.xr-secondary { border-color: var(--border); color: var(--champ); }
-    button.xr-secondary:hover { background: var(--surface-champ); color: var(--champ-hover); }
+    button.xr-secondary:hover:not(:disabled) { background: var(--surface-champ); color: var(--champ-hover); }
     button.danger { border-color: var(--danger); color: var(--danger); }
-    button.danger:hover { background: var(--surface-danger); color: var(--ink); }
-    button:disabled { opacity: 0.38; cursor: not-allowed; }
+    button.danger:hover:not(:disabled) { background: var(--surface-danger); color: var(--ink); }
+    button:disabled { opacity: 0.42; cursor: not-allowed; }
     .mini-btn { padding: 5px 10px; font-size: 12px; }
+    .inline-retry {
+      padding: 2px 8px; font-size: 12px; border-radius: 4px;
+      border-color: var(--danger); color: var(--danger); background: var(--surface-danger);
+    }
+
+    /* Host Stage Dropdown Menu */
+    .stage-menu {
+      position: fixed; right: 18px; top: var(--hud-top-offset);
+      width: min(260px, calc(100vw - 36px));
+      background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+      padding: 6px; z-index: 16; box-shadow: var(--shadow-modal);
+      display: flex; flex-direction: column; gap: 4px; pointer-events: auto;
+    }
+    .menu-item {
+      width: 100%; text-align: left; display: flex; justify-content: space-between; align-items: center;
+      padding: 8px 10px; border: 1px solid transparent; background: transparent;
+    }
+    .menu-item:hover:not(:disabled) { background: var(--surface-elev); border-color: var(--border-soft); }
+    .menu-key { font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
+    .menu-divider { height: 1px; background: var(--border-soft); margin: 3px 4px; }
 
     /* Exhibition Editorial Caption (full hairline border, headline leads, metadata footer below) */
     .editorial-card {
@@ -163,14 +197,34 @@
       box-shadow: var(--shadow-card);
       user-select: text; -webkit-user-select: text;
     }
+    .editorial-head-row {
+      display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;
+    }
     .editorial-headline {
       margin: 0 0 6px; font-size: 20px; font-weight: 600; line-height: 1.24;
       color: var(--ink); letter-spacing: -0.015em; text-wrap: balance;
     }
+    .caption-toggle { display: none; flex: none; }
     .editorial-body {
       margin: 0; font-size: 14px; font-weight: 400; line-height: 1.48;
       color: var(--ink-soft); max-width: 64ch; text-wrap: pretty;
     }
+
+    /* Act 03 subtle media progress + unmute prompt */
+    .media-progress {
+      display: flex; align-items: center; gap: 10px; margin-top: 10px;
+    }
+    .media-track {
+      flex: 1; height: 3px; background: var(--border-soft); border-radius: 4px; overflow: hidden;
+    }
+    .media-fill {
+      height: 100%; width: 0%; background: var(--champ); transition: width 0.25s linear;
+    }
+    .media-time {
+      font-family: var(--font-mono); font-size: 12px; color: var(--muted);
+      font-variant-numeric: tabular-nums; flex: none;
+    }
+
     .editorial-meta {
       display: flex; align-items: center; justify-content: space-between; gap: 10px;
       flex-wrap: wrap; margin-top: 10px; padding-top: 9px;
@@ -181,18 +235,23 @@
       letter-spacing: 0.02em; color: var(--muted); font-variant-numeric: tabular-nums;
     }
     .state-badges { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-    .state-chip {
+    .state-chip-btn {
       font-family: var(--font-mono); font-size: 12px; font-weight: 400;
-      letter-spacing: 0.02em; padding: 2px 8px; border-radius: 4px;
-      border: 1px solid var(--border-soft); color: var(--muted);
+      letter-spacing: 0.02em; padding: 3px 9px; border-radius: 4px;
+      border: 1px solid var(--border-soft); color: var(--ink-soft);
       background: var(--surface-elev); font-variant-numeric: tabular-nums;
     }
-    .state-chip.on {
+    .state-chip-btn.on {
       border-color: var(--champ); color: var(--champ);
       background: var(--surface-champ); font-weight: 700;
     }
+    .state-text {
+      font-family: var(--font-mono); font-size: 12px; color: var(--muted);
+      padding: 2px 4px; font-variant-numeric: tabular-nums;
+    }
+    .state-text.on { color: var(--champ); font-weight: 700; }
 
-    /* Bottom-right compact stack: Student Ping Bar + Hide HUD */
+    /* Bottom-right compact stack: Student Ping Bar + Footer */
     .bottom-right {
       display: flex; flex-direction: column; align-items: flex-end; gap: 8px; pointer-events: auto;
     }
@@ -200,11 +259,10 @@
       background: var(--surface);
       border: 1px solid var(--border-soft); border-radius: 8px;
       padding: 7px 10px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
-      max-width: min(580px, 47vw); box-shadow: var(--shadow-card);
+      max-width: min(620px, 49vw); box-shadow: var(--shadow-card);
     }
-    .signal-bar.hidden { display: none; }
     .signal-label {
-      font-family: var(--font-sans); font-size: 12px; font-weight: 600;
+      font-family: var(--font-mono); font-size: 12px; font-weight: 700;
       color: var(--ink-soft); margin-right: 2px;
     }
     .chip {
@@ -217,25 +275,27 @@
     .note-input {
       background: var(--surface-input); border: 1px solid var(--border-soft); border-radius: 4px;
       color: var(--ink); font-family: var(--font-sans); font-size: 14px;
-      padding: 4px 9px; width: 108px; caret-color: var(--champ);
+      padding: 4px 9px; width: 102px; caret-color: var(--champ);
       user-select: text; -webkit-user-select: text;
     }
     .note-input::placeholder { color: var(--muted); }
 
     .mini-footer {
-      display: flex; align-items: center; gap: 10px;
+      display: flex; align-items: center; gap: 8px;
       font-family: var(--font-sans); font-size: 12px; color: var(--muted);
     }
 
-    /* Share Drawer */
+    /* Share Drawer & Help Popover (dynamically anchored below top-row, scrollable) */
     .drawer {
-      position: fixed; right: 18px; top: 98px; width: min(420px, calc(100vw - 36px));
+      position: fixed; right: 18px; top: var(--hud-top-offset);
+      width: min(420px, calc(100vw - 36px));
+      max-height: calc(100dvh - var(--hud-top-offset) - 20px);
+      overflow-y: auto;
       background: var(--surface);
       border: 1px solid var(--border); border-radius: 8px;
-      padding: 16px 18px; pointer-events: auto; z-index: 14;
+      padding: 16px 18px; pointer-events: auto; z-index: 15;
       box-shadow: var(--shadow-modal);
     }
-    .drawer.hidden { display: none; }
     .drawer h2 {
       margin: 0; font-size: 18px; font-weight: 600; color: var(--ink); letter-spacing: -0.01em;
     }
@@ -248,10 +308,19 @@
     }
     .url-box-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
     .url-label { font-family: var(--font-sans); font-size: 12px; font-weight: 600; color: var(--champ); }
+    .relay-meta { font-family: var(--font-mono); font-size: 12px; color: var(--muted); margin-top: 4px; }
     .private-box { border-top: 1px solid var(--border-soft); margin-top: 12px; padding-top: 12px; }
     .private-box .url-box { border-color: var(--danger); background: var(--surface-danger); }
     .private-box .url-label { color: var(--danger); }
     .private-note { font-size: 12px; color: var(--ink-soft); }
+
+    .help-list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+    .help-list li {
+      display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
+      font-size: 14px; color: var(--ink-soft); border-bottom: 1px solid var(--border-soft); padding-bottom: 6px;
+    }
+    .help-list li:last-child { border-bottom: none; padding-bottom: 0; }
+    .help-key { font-family: var(--font-mono); font-size: 12px; color: var(--champ); flex: none; }
 
     /* Host Authorization Modal */
     .modal-backdrop {
@@ -260,7 +329,6 @@
       display: flex; align-items: center; justify-content: center;
       padding: 20px; z-index: 30;
     }
-    .modal-backdrop.hidden { display: none; }
     .modal-card {
       width: min(410px, 100%); background: var(--surface);
       border: 1px solid var(--border); border-radius: 8px; padding: 22px;
@@ -270,42 +338,73 @@
       margin: 0 0 8px; font-size: 18px; font-weight: 600; color: var(--ink); letter-spacing: -0.01em;
     }
     .modal-card p { margin: 0 0 14px; font-size: 14px; color: var(--ink-soft); line-height: 1.48; }
+    .auth-input-wrap { display: flex; gap: 8px; align-items: stretch; margin-bottom: 12px; }
     .auth-input {
-      width: 100%; padding: 10px 12px; border-radius: 6px;
+      flex: 1; padding: 10px 12px; border-radius: 6px;
       background: var(--surface-input); border: 1px solid var(--border-soft);
       color: var(--ink); font-family: var(--font-mono); font-size: 14px;
-      caret-color: var(--champ); user-select: text; -webkit-user-select: text; margin-bottom: 12px;
+      caret-color: var(--champ); user-select: text; -webkit-user-select: text;
     }
+    .auth-input::placeholder { color: var(--muted); }
     .auth-check { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--ink-soft); margin-bottom: 12px; cursor: pointer; }
     .auth-error { min-height: 18px; font-size: 12px; color: var(--danger); font-family: var(--font-sans); font-weight: 500; margin-bottom: 12px; }
     .modal-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 
     .toast {
-      position: fixed; left: 50%; top: 96px; transform: translateX(-50%);
+      position: fixed; left: 50%; top: var(--hud-top-offset); transform: translateX(-50%);
       background: var(--surface); border: 1px solid var(--border);
       color: var(--ink); padding: 8px 14px; border-radius: 6px;
       font-family: var(--font-sans); font-size: 14px; font-weight: 500;
-      box-shadow: var(--shadow-card);
+      box-shadow: var(--shadow-card); max-width: min(460px, calc(100vw - 36px));
       opacity: 0; pointer-events: none; transition: opacity 0.22s ease; z-index: 25;
     }
     .toast.show { opacity: 1; }
+    body.drawer-open .toast { left: 18px; transform: none; }
 
     @media (max-width: 980px) {
-      .editorial-card, .signal-bar { max-width: 100%; }
-      .bottom-right { align-items: flex-start; width: 100%; }
+      .editorial-card, .signal-bar { max-width: 100%; width: 100%; }
+      .bottom-right { align-items: stretch; width: 100%; }
+      .mini-footer { justify-content: space-between; }
+    }
+
+    @media (max-width: 720px) {
+      .hud { padding: 10px 12px 12px; }
+      .editorial-card { padding: 10px 12px; }
+      .editorial-headline { font-size: 18px; margin-bottom: 4px; }
+      .caption-toggle { display: inline-flex; align-items: center; }
+      .editorial-card.collapsed .editorial-body,
+      .editorial-card.collapsed .editorial-meta,
+      .editorial-card.collapsed .media-progress { display: none; }
+      .editorial-card.collapsed .editorial-headline { margin-bottom: 0; }
+      button, .chip { min-height: 44px; padding: 10px 12px; }
+      .mini-btn { min-height: 44px; padding: 10px 12px; }
+      .note-input { min-height: 44px; flex: 1; width: auto; min-width: 96px; }
+      .drawer { left: 12px; right: 12px; width: auto; }
+      .stage-menu { left: 12px; right: 12px; width: auto; }
+      #bottomActionHint { display: none; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
+      }
     }
   </style>
 </head>
 <body>
-  <canvas id="stage"></canvas>
+  <main>
+    <canvas id="stage" role="img" aria-label="Making Before Knowing 3D WebXR Stage"></canvas>
+  </main>
 
   <div class="hud">
-    <div class="top-row">
+    <header class="top-row" id="topRow">
       <div class="group">
         <div class="pill" id="statusPill">
-          <span class="dot" id="statusDot"></span>
-          <span class="role-badge viewer" id="roleBadge">00 · OPEN</span>
+          <span class="dot" id="statusDot" aria-hidden="true"></span>
+          <span class="role-badge" id="roleBadge">00 · OPEN</span>
           <span id="statusText">Connecting…</span>
+          <button id="btnRetrySync" class="inline-retry hidden" type="button">Retry</button>
         </div>
         <div class="pill" id="presencePill">
           <span id="presenceText">0 students · waiting for host</span>
@@ -315,91 +414,136 @@
         </div>
       </div>
 
-      <!-- Host Controls (ECDSA P-256 unlocked only) -->
-      <div class="group" id="hostControls" style="display:none">
-        <button id="btnMR" class="xr-primary" disabled>MR</button>
-        <button id="btnVR" class="xr-secondary" disabled>VR</button>
-        <button class="scene-btn scene-active" data-scene="0">00 Open</button>
-        <button class="scene-btn" data-scene="1">01 Who I Am</button>
-        <button class="scene-btn" data-scene="2">02 Objectives</button>
-        <button class="scene-btn" data-scene="3">03 Fora de Eixo</button>
-        <button id="btnSceneAction" class="xr-secondary">Next →</button>
-        <button id="btnVideoPlay" style="display:none">Pause</button>
-        <button id="btnAudioHost" style="display:none">Sound: Off</button>
-        <button id="btnInteractive" class="mode-signal">Signal (I)</button>
-        <button id="btnClearPings">Clear</button>
-        <button id="btnShare">Share</button>
-        <button id="btnSwitchViewer">Preview</button>
-      </div>
+      <!-- Host Controls (compact 3-cluster strip; XR buttons shown only when supported) -->
+      <nav class="group" id="hostControls" aria-label="Instructor controls" style="display:none">
+        <button id="btnMR" class="xr-primary" type="button" style="display:none">Enter MR</button>
+        <button id="btnVR" class="xr-secondary" type="button" style="display:none">Enter VR</button>
+        <button class="scene-btn scene-active" type="button" data-scene="0" aria-current="step">00 Open</button>
+        <button class="scene-btn" type="button" data-scene="1">01 Who I Am</button>
+        <button class="scene-btn" type="button" data-scene="2">02 Objectives</button>
+        <button class="scene-btn" type="button" data-scene="3">03 Fora de Eixo</button>
+        <span class="bar-sep" aria-hidden="true"></span>
+        <button id="btnScenePrev" type="button" aria-label="Previous step" title="Previous step (Left Arrow)">←</button>
+        <button id="btnSceneAction" class="xr-secondary" type="button">Next →</button>
+        <span class="bar-sep" id="hostMediaSep" aria-hidden="true" style="display:none"></span>
+        <button id="btnVideoPlay" type="button" style="display:none">Pause (P)</button>
+        <button id="btnAudioHost" type="button" aria-pressed="false" style="display:none">Sound: Off</button>
+        <span class="bar-sep" aria-hidden="true"></span>
+        <button id="btnStageMenu" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="stageMenu">Stage ▾</button>
+      </nav>
 
       <!-- Student Controls (clean single strip — NEVER exposes Host) -->
-      <div class="group" id="viewerControls">
-        <button id="btnAudioViewer" style="display:none">Sound: Off</button>
-        <button id="btnCamDirector" class="active">1 · Director</button>
-        <button id="btnCamOrbit">2 · Orbit</button>
-        <button id="btnCamPov">3 · POV</button>
-        <button id="btnShareV">Share</button>
-      </div>
-    </div>
+      <nav class="group" id="viewerControls" aria-label="Camera and sharing">
+        <button id="btnAudioViewer" type="button" aria-pressed="false" style="display:none">Sound: Off</button>
+        <button id="btnCamDirector" class="active" type="button" aria-pressed="true">1 · Guided</button>
+        <button id="btnCamOrbit" type="button" aria-pressed="false">2 · Orbit</button>
+        <button id="btnCamPov" type="button" aria-pressed="false" disabled title="Available when Host is live">3 · Host View</button>
+        <button id="btnShareV" type="button" aria-expanded="false" aria-controls="urlDrawer">Share</button>
+      </nav>
+    </header>
 
     <div class="bottom-row">
       <!-- Exhibition Editorial Caption (headline leads; catalogue metadata below) -->
-      <div class="editorial-card" id="editorialCard">
-        <h1 class="editorial-headline" id="edHeadline">Making Before Knowing</h1>
-        <p class="editorial-body" id="edBody">João Azevedo. ESMAD Porto and UBI Media Arts. Open this stage on your laptop while the room settles.</p>
+      <section class="editorial-card" id="editorialCard" aria-live="polite" aria-atomic="true">
+        <div class="editorial-head-row">
+          <h1 class="editorial-headline" id="edHeadline">Welcome to the live WebXR stage.</h1>
+          <button id="btnToggleCaption" class="mini-btn caption-toggle" type="button" aria-expanded="true">Hide</button>
+        </div>
+        <p class="editorial-body" id="edBody">Open this room on your laptop while everyone settles. Click around the eclipse to mark yourself ready.</p>
+        <div class="media-progress hidden" id="mediaProgressRow">
+          <div class="media-track" aria-hidden="true"><div class="media-fill" id="mediaProgressFill"></div></div>
+          <span class="media-time" id="mediaTimecode">0:00 / 0:00</span>
+          <button id="btnInlineAudio" class="mini-btn" type="button">Unmute</button>
+        </div>
         <div class="editorial-meta">
-          <span class="editorial-kicker" id="edKicker">AVANS / ST. JOOST · MASTERCLASS</span>
+          <span class="editorial-kicker" id="edKicker">AVANS / ST. JOOST · VISUAL ARTS AND POST-CONTEMPORARY PRACTICE</span>
           <div class="state-badges" id="edBadges"></div>
         </div>
-      </div>
+      </section>
 
-      <!-- Compact bottom-right Student Ping Bar + Hide HUD -->
+      <!-- Compact bottom-right Student Ping Bar + Help + Hide HUD -->
       <div class="bottom-right">
-        <div class="signal-bar hidden" id="signalBar">
-          <span class="signal-label">Ping</span>
-          <button class="chip selected" data-note="My focus">My focus</button>
-          <button class="chip" data-note="Curious">Curious</button>
-          <button class="chip" data-note="Skeptical">Skeptical</button>
-          <button class="chip" data-note="Question">Question</button>
-          <input class="note-input" id="customNoteInput" type="text" maxlength="24" placeholder="Note…" aria-label="Custom ping note" />
+        <div class="signal-bar hidden" id="signalBar" role="region" aria-label="Student signals">
+          <span class="signal-label" id="signalLabel">Ping</span>
+          <button class="chip selected" type="button" data-note="Ready" aria-pressed="true">Ready</button>
+          <button class="chip" type="button" data-note="Hello" aria-pressed="false">Hello</button>
+          <button class="chip" type="button" data-note="Curious" aria-pressed="false">Curious</button>
+          <button class="chip" type="button" data-note="Question" aria-pressed="false">Question</button>
+          <input class="note-input" id="customNoteInput" type="text" maxlength="22" placeholder="Note…" aria-label="Custom ping note" />
+          <button id="btnSendPing" class="mini-btn" type="button" title="Send ping at center of stage">Send</button>
         </div>
         <div class="mini-footer">
-          <span id="bottomActionHint">Click to place a 3D beacon · 1/2/3 camera</span>
-          <button id="btnHideHud" class="mini-btn">Hide HUD (H)</button>
+          <span id="bottomActionHint">Click to place a 3D beacon · 1/2/3 view</span>
+          <button id="btnHelp" class="mini-btn" type="button" aria-expanded="false" aria-controls="helpPopover" aria-label="Controls and shortcuts" title="Controls and shortcuts (?)">?</button>
+          <button id="btnHideHud" class="mini-btn" type="button">Hide HUD (H)</button>
         </div>
       </div>
     </div>
   </div>
 
+  <!-- Outside HUD so recovery buttons stay clickable when HUD is hidden or Host is previewing -->
+  <button id="btnShowHud" class="show-hud-btn hidden" type="button">Show HUD (H)</button>
+  <button id="btnReturnHost" class="return-host-btn hidden" type="button">Return to Host</button>
+
+  <!-- Host Stage Menu Popover -->
+  <div class="stage-menu hidden" id="stageMenu" role="menu" aria-label="Stage actions">
+    <button id="btnMenuInteractive" class="menu-item" type="button" role="menuitem">
+      <span id="menuInteractiveText">Signals: On</span><span class="menu-key">I</span>
+    </button>
+    <button id="btnMenuClear" class="menu-item" type="button" role="menuitem">
+      <span>Clear beacons</span><span class="menu-key">C</span>
+    </button>
+    <button id="btnMenuReset" class="menu-item" type="button" role="menuitem">
+      <span>Reset session (Act 00)</span><span class="menu-key"></span>
+    </button>
+    <div class="menu-divider" role="separator"></div>
+    <button id="btnMenuShare" class="menu-item" type="button" role="menuitem">
+      <span>Share links</span><span class="menu-key"></span>
+    </button>
+    <button id="btnMenuPreview" class="menu-item" type="button" role="menuitem">
+      <span>Preview as student</span><span class="menu-key"></span>
+    </button>
+  </div>
+
+  <!-- Quick Help / Shortcuts Popover -->
+  <div class="drawer hidden" id="helpPopover" role="dialog" aria-label="Stage controls and shortcuts">
+    <div class="top-row" style="margin-bottom:4px">
+      <h2 id="helpTitle">Controls</h2>
+      <button id="btnCloseHelp" class="mini-btn" type="button">Close</button>
+    </div>
+    <ul class="help-list" id="helpList"></ul>
+  </div>
+
   <!-- Share Drawer: NEVER renders Host URL for students -->
-  <div class="drawer hidden" id="urlDrawer">
+  <div class="drawer hidden" id="urlDrawer" role="dialog" aria-label="Share stage link">
     <div class="top-row" style="margin-bottom:4px">
       <h2>Student Stage Link</h2>
-      <button id="btnCloseDrawer" class="mini-btn">Close</button>
+      <button id="btnCloseDrawer" class="mini-btn" type="button">Close</button>
     </div>
     <p>Share this link with students on desktop or mobile browsers. Room: <strong id="roomCodeLabel">class01</strong></p>
     <div class="url-box">
       <div class="url-box-row">
         <span class="url-label">Student / Viewer URL</span>
-        <button id="btnCopyViewerUrl" class="mini-btn">Copy</button>
+        <button id="btnCopyViewerUrl" class="mini-btn" type="button">Copy</button>
       </div>
       <span id="viewerUrlText">loading…</span>
     </div>
+    <div class="relay-meta" id="relayInfoText">Connection: Detecting…</div>
 
     <div class="private-box" id="hostPrivateSection" style="display:none">
       <div class="url-box">
         <div class="url-box-row">
           <span class="url-label">Private Host Link (Do Not Project)</span>
           <div style="display:flex; gap:6px">
-            <button id="btnRevealHostUrl" class="mini-btn">Reveal</button>
-            <button id="btnCopyHostUrl" class="mini-btn">Copy</button>
+            <button id="btnRevealHostUrl" class="mini-btn" type="button">Reveal</button>
+            <button id="btnCopyHostUrl" class="mini-btn" type="button">Copy</button>
           </div>
         </div>
         <span id="hostUrlText"></span>
       </div>
       <div style="display:flex; justify-content:space-between; align-items:center; gap:8px">
-        <span class="private-note">Authorized via ECDSA P-256 on this device.</span>
-        <button id="btnSignOutHost" class="mini-btn danger">Lock &amp; Forget</button>
+        <span class="private-note">Signed host session active on this device.</span>
+        <button id="btnSignOutHost" class="mini-btn danger" type="button">Lock &amp; Forget</button>
       </div>
     </div>
   </div>
@@ -410,12 +554,15 @@
       <h2 id="hostAuthTitle">Host Authorization</h2>
       <p>Enter the instructor passcode to control this stage. Students can close this window to stay in Viewer mode.</p>
       <form id="hostAuthForm">
-        <input class="auth-input" id="hostPasscodeInput" type="password" placeholder="Enter Host passcode…" autocomplete="off" aria-label="Host passcode" />
+        <div class="auth-input-wrap">
+          <input class="auth-input" id="hostPasscodeInput" type="password" placeholder="Enter Host passcode…" autocomplete="off" aria-label="Host passcode" />
+          <button type="button" id="btnTogglePassVis">Show</button>
+        </div>
         <label class="auth-check">
           <input type="checkbox" id="hostRememberCheck" checked />
           Remember authorization on this device (Quest 3 / laptop)
         </label>
-        <div class="auth-error" id="hostAuthError"></div>
+        <div class="auth-error" id="hostAuthError" role="alert" aria-live="assertive"></div>
         <div class="modal-actions">
           <button type="button" id="btnCancelHostAuth">Continue as Student</button>
           <button type="submit" id="btnSubmitHostAuth" class="xr-primary">Unlock Host</button>
@@ -424,7 +571,7 @@
     </div>
   </div>
 
-  <div class="toast" id="toast"></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script type="module" src="./app.js"></script>
 </body>

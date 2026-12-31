@@ -22,13 +22,16 @@ const FE = {
   emberSoft:new THREE.MeshBasicMaterial({ color: 0xff8b2e, transparent: true, opacity: 0.85, side: THREE.DoubleSide }),
 };
 
+const FONT_SANS = '"Schibsted Grotesk", system-ui, -apple-system, sans-serif';
+const FONT_MONO = '"IBM Plex Mono", Consolas, monospace';
+
 export const ACT_META = [
   {
     id: 'threshold',
     shortLabel: '00 · OPEN',
     kicker: 'AVANS / ST. JOOST · VISUAL ARTS AND POST-CONTEMPORARY PRACTICE',
-    headline: 'Making Before Knowing',
-    body: 'João Azevedo. ESMAD Porto and UBI Media Arts. Open this stage on your laptop while the room settles.',
+    headline: 'Welcome to the live WebXR stage.',
+    body: 'Open this room on your laptop while everyone settles. Click around the eclipse to mark yourself ready.',
     camPos: [0.0, 1.62, 2.55],
     camLook: [0.0, 1.46, -1.40],
     pingChips: ['Ready', 'Hello', 'Curious', 'Question'],
@@ -123,8 +126,8 @@ export const ACT_META = [
     kicker: '03 · THE WORK · FORA DE EIXO (2026)',
     headline: 'Fora de Eixo: five robotic arms unfold screens around an eclipse.',
     body: 'I built this 9-minute PC VR piece in C++20, Direct3D 11, and OpenXR as a solo artist. I directed AI coding agents across 17 saved iterations.',
-    camPos: [0.0, 1.64, 2.34],
-    camLook: [0.0, 1.48, -1.25],
+    camPos: [0.0, 1.66, 2.46],
+    camLook: [0.0, 1.54, -1.25],
     pingChips: ['Look here', 'Feels alive', 'Mechanism', 'Tension'],
     clips: [
       {
@@ -152,14 +155,22 @@ export const ACT_META = [
 // ---------------------------------------------------------------------------
 export function createManagedVideo(srcUrl) {
   const video = document.createElement('video');
-  video.src = srcUrl;
   video.loop = true;
   video.muted = true;
   video.playsInline = true;
   video.crossOrigin = 'anonymous';
-  video.preload = 'auto';
+  video.preload = 'none';
   video.setAttribute('playsinline', '');
   video.setAttribute('webkit-playsinline', '');
+
+  let loaded = false;
+  function ensureLoaded() {
+    if (loaded) return;
+    loaded = true;
+    video.src = srcUrl;
+    video.preload = 'auto';
+    video.load();
+  }
 
   const tex = new THREE.VideoTexture(video);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -167,7 +178,7 @@ export function createManagedVideo(srcUrl) {
   tex.magFilter = THREE.LinearFilter;
   tex.generateMipmaps = false;
 
-  return { video, tex };
+  return { video, tex, ensureLoaded };
 }
 
 // ---------------------------------------------------------------------------
@@ -445,10 +456,11 @@ function makeCellularVeinTexture() {
       // Sharp luminous delicate cellular vein where cells meet + soft translucent veil interior
       const vein = Math.exp(-edge * 0.24);
       const softHalo = Math.exp(-edge * 0.055) * 0.35;
-      // Smooth vignette fade toward edges so membrane floats like silk mist (no hard rectangle border!)
+      // Smooth radial fade hitting exact 0 alpha before rectangle boundaries (no flat cutoff!)
       const nx = (x / S - 0.5) * 2;
       const ny = (y / S - 0.5) * 2;
-      const edgeFade = Math.max(0, 1 - Math.pow(nx * nx * 0.85 + ny * ny * 0.85, 1.8));
+      const radial = Math.hypot(nx, ny);
+      const edgeFade = radial >= 0.96 ? 0 : Math.pow(Math.max(0, 1 - radial / 0.96), 1.9);
 
       const lum = Math.min(1, vein * 0.92 + softHalo + 0.09);
       const idx = (y * S + x) * 4;
@@ -460,11 +472,13 @@ function makeCellularVeinTexture() {
   }
   ctx.putImageData(img, 0, 0);
 
-  // Add subtle micro-sparks suspended in the veil (like ref_fe_membranas.png!)
+  // Add subtle micro-sparks suspended inside the radial silk envelope (never at rectangle corners)
   ctx.fillStyle = 'rgba(235, 246, 255, 0.72)';
   for (let i = 0; i < 90; i++) {
-    const px = rnd() * S;
-    const py = rnd() * S;
+    const a = rnd() * Math.PI * 2;
+    const rad = Math.sqrt(rnd()) * S * 0.42;
+    const px = S * 0.5 + Math.cos(a) * rad;
+    const py = S * 0.5 + Math.sin(a) * rad;
     ctx.beginPath();
     ctx.arc(px, py, 0.8 + rnd() * 1.1, 0, Math.PI * 2);
     ctx.fill();
@@ -573,19 +587,23 @@ function createSwarmDecoration() {
   const dummy = new THREE.Object3D();
   const ahead = new THREE.Vector3();
 
-  function update(nowSec) {
+  let initialized = false;
+  function update(nowSec, reducedMotion = false) {
+    if (reducedMotion && initialized) return;
+    initialized = true;
+    const t = reducedMotion ? 0 : nowSec;
     for (let i = 0; i < COUNT; i++) {
       const s = seeds[i];
-      const ang = s.a + nowSec * s.sp;
+      const ang = s.a + t * s.sp;
       const x = Math.cos(ang) * s.r;
-      // Keep Swarm cursor flock orbiting gracefully behind & flanking the Hero video card (never crossing title text!)
-      const z = -2.35 + Math.sin(ang) * s.r * 0.42;
-      const y = s.y + Math.sin(nowSec * 1.2 + s.ph) * 0.14;
+      // Always stay behind z = -1.78 so cursors frame behind the hero video card (-1.26)
+      const z = -2.65 + Math.sin(ang) * Math.min(0.85, s.r * 0.34);
+      const y = s.y + Math.sin(t * 1.2 + s.ph) * 0.14;
       dummy.position.set(x, y, z);
       ahead.set(
         Math.cos(ang + 0.12) * s.r,
-        y + Math.cos(nowSec * 1.2 + s.ph) * 0.03,
-        -2.35 + Math.sin(ang + 0.12) * s.r * 0.42
+        y + Math.cos(t * 1.2 + s.ph) * 0.03,
+        -2.65 + Math.sin(ang + 0.12) * Math.min(0.85, s.r * 0.34)
       );
       dummy.lookAt(ahead);
       dummy.scale.setScalar(s.sc);
@@ -679,7 +697,8 @@ function createSarabDecoration() {
   );
   g.add(fireflies);
 
-  function update(dt, nowSec) {
+  function update(dt, nowSec, reducedMotion = false) {
+    if (reducedMotion) return;
     latticePlane.rotation.z += dt * 0.035;
     latticePlane.scale.setScalar(1.0 + Math.sin(nowSec * 0.55) * 0.025);
     fireflies.rotation.y += dt * 0.02;
@@ -714,29 +733,47 @@ function makeCrimsonEclipseDisc(radius) {
 // ---------------------------------------------------------------------------
 // Title Banner Texture for Act 00 (Threshold)
 // ---------------------------------------------------------------------------
+function drawTitleBannerCanvas(c) {
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, c.width, c.height);
+
+  // Soft elliptical darkroom scrim (feathers to 0 vertically & horizontally with no rectangular band)
+  ctx.save();
+  ctx.translate(840, 180);
+  ctx.scale(1, 0.21);
+  const scrim = ctx.createRadialGradient(0, 0, 120, 0, 0, 820);
+  scrim.addColorStop(0.0, 'rgba(7, 10, 15, 0.86)');
+  scrim.addColorStop(0.62, 'rgba(7, 10, 15, 0.50)');
+  scrim.addColorStop(1.0, 'rgba(7, 10, 15, 0.0)');
+  ctx.fillStyle = scrim;
+  ctx.beginPath();
+  ctx.arc(0, 0, 820, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#e2d4b7';
+  ctx.font = `700 26px ${FONT_MONO}`;
+  ctx.fillText('AVANS / ST. JOOST  ·  MASTERCLASS  ·  JOÃO AZEVEDO', 840, 82);
+
+  ctx.fillStyle = '#f4f6f9';
+  ctx.font = `700 92px ${FONT_SANS}`;
+  ctx.fillText('MAKING BEFORE KNOWING', 840, 200);
+
+  ctx.fillStyle = '#c8d2df';
+  ctx.font = `400 30px ${FONT_SANS}`;
+  ctx.fillText('AI-Assisted Creative Development in Studio Practice', 840, 276);
+}
+
 function makeTitleBannerTexture() {
   const c = document.createElement('canvas');
   c.width = 1680;
   c.height = 360;
-  const ctx = c.getContext('2d');
-  ctx.clearRect(0, 0, c.width, c.height);
-
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#E2D4B7';
-  ctx.font = '700 28px Consolas, "JetBrains Mono", monospace';
-  ctx.fillText('AVANS / ST. JOOST  ·  MASTERCLASS  ·  JOÃO AZEVEDO', 840, 80);
-
-  ctx.fillStyle = '#F7F9FC';
-  ctx.font = '800 94px "Segoe UI", system-ui, -apple-system, sans-serif';
-  ctx.fillText('MAKING BEFORE KNOWING', 840, 202);
-
-  ctx.fillStyle = 'rgba(205, 220, 238, 0.86)';
-  ctx.font = '500 32px "Segoe UI", system-ui, sans-serif';
-  ctx.fillText('AI-Assisted Creative Development in Studio Practice', 840, 278);
+  drawTitleBannerCanvas(c);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  return { canvas: c, tex };
 }
 
 // ---------------------------------------------------------------------------
@@ -751,81 +788,101 @@ export function createThresholdScene() {
   const darkCore = new THREE.Mesh(new THREE.CircleGeometry(0.76, 64), new THREE.MeshBasicMaterial({ color: 0x05070b }));
   const corona = new THREE.Mesh(
     new THREE.RingGeometry(0.76, 0.805, 96),
-    new THREE.MeshBasicMaterial({ color: 0xdbe8f5, transparent: true, opacity: 0.78, side: THREE.DoubleSide })
+    new THREE.MeshBasicMaterial({ color: 0xdbe8f5, transparent: true, opacity: 0.72, side: THREE.DoubleSide })
   );
   const outerHalo = new THREE.Mesh(
     new THREE.RingGeometry(0.81, 1.05, 96),
-    new THREE.MeshBasicMaterial({ color: 0x5ec4f0, transparent: true, opacity: 0.14, side: THREE.DoubleSide })
+    new THREE.MeshBasicMaterial({ color: 0x8ad4f5, transparent: true, opacity: 0.14, side: THREE.DoubleSide })
   );
   outerHalo.position.z = -0.02;
   eclipseGroup.add(darkCore, corona, outerHalo);
   group.add(eclipseGroup);
 
-  // Monumental Crisp Title Banner
+  // Monumental Crisp Title Banner (framed cleanly between wider robotic arms)
+  const bannerAssets = makeTitleBannerTexture();
   const banner = new THREE.Mesh(
-    new THREE.PlaneGeometry(3.2, 0.69),
-    new THREE.MeshBasicMaterial({ map: makeTitleBannerTexture(), transparent: true, depthWrite: false })
+    new THREE.PlaneGeometry(3.05, 0.65),
+    new THREE.MeshBasicMaterial({ map: bannerAssets.tex, transparent: true, depthWrite: false })
   );
   banner.position.set(0, 1.74, -1.32);
   group.add(banner);
 
-  // Two FAITHFUL Fora de Eixo Robotic Arms descending from overhead mist!
-  const armL = createFaithfulForaArm(0.56);
-  const armR = createFaithfulForaArm(0.56);
+  // Invisible interactive backdrop hitbox so students can click the eclipse/stage to send "Ready"
+  const clickTarget = new THREE.Mesh(
+    new THREE.PlaneGeometry(4.8, 2.8),
+    new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+  );
+  clickTarget.position.set(0, 1.66, -1.36);
+  clickTarget.userData = { isAct0Backdrop: true };
+  group.add(clickTarget);
+
+  // Two FAITHFUL Fora de Eixo Robotic Arms framing left & right without clipping letters
+  const armL = createFaithfulForaArm(0.54);
+  const armR = createFaithfulForaArm(0.54);
   group.add(armL.root, armR.root);
 
-  const shL = new THREE.Vector3(-2.45, 3.05, -2.25);
-  const shR = new THREE.Vector3( 2.45, 3.05, -2.25);
+  const shL = new THREE.Vector3(-2.72, 3.08, -2.25);
+  const shR = new THREE.Vector3( 2.72, 3.08, -2.25);
   const poleL = new THREE.Vector3(-0.85, 0.35, -0.45);
   const poleR = new THREE.Vector3( 0.85, 0.35, -0.45);
 
-  function update(dt, nowSec, { headX = 0 }) {
-    const lean = THREE.MathUtils.clamp(headX, -1, 1);
-    eclipseGroup.position.x = THREE.MathUtils.lerp(eclipseGroup.position.x, lean * 0.18, 1 - Math.exp(-3 * dt));
-    corona.scale.setScalar(1.0 + Math.sin(nowSec * 1.1) * 0.015);
-    outerHalo.scale.setScalar(1.0 + Math.sin(nowSec * 1.1 - 0.5) * 0.032);
+  function update(dt, nowSec, { headX = 0, reducedMotion = false }) {
+    const lean = reducedMotion ? 0 : THREE.MathUtils.clamp(headX, -1, 1);
+    eclipseGroup.position.x = THREE.MathUtils.lerp(eclipseGroup.position.x, lean * 0.16, 1 - Math.exp(-3 * dt));
+    const pulse = reducedMotion ? 0 : Math.sin(nowSec * 1.1);
+    corona.scale.setScalar(1.0 + pulse * 0.014);
+    outerHalo.scale.setScalar(1.0 + (reducedMotion ? 0 : Math.sin(nowSec * 1.1 - 0.5)) * 0.028);
 
-    const b = Math.sin(nowSec * 0.7) * 0.06;
-    const wL = new THREE.Vector3(-1.42 + lean * 0.06, 1.72 + b, -1.55);
-    const wR = new THREE.Vector3( 1.42 + lean * 0.06, 1.72 - b, -1.55);
+    const b = reducedMotion ? 0 : Math.sin(nowSec * 0.7) * 0.055;
+    const wL = new THREE.Vector3(-1.84 + lean * 0.05, 1.72 + b, -1.56);
+    const wR = new THREE.Vector3( 1.84 + lean * 0.05, 1.72 - b, -1.56);
     armL.solvePose(shL, wL, poleL, new THREE.Vector3(0, 1.72, -1.45));
     armR.solvePose(shR, wR, poleR, new THREE.Vector3(0, 1.72, -1.45));
   }
 
-  return { group, hitboxes: [], update };
+  function refreshFonts() {
+    drawTitleBannerCanvas(bannerAssets.canvas);
+    bannerAssets.tex.needsUpdate = true;
+  }
+
+  return { group, hitboxes: [clickTarget], update, refreshFonts };
 }
 
 // ---------------------------------------------------------------------------
 // ACT 01: WHO I AM — 3 Video Monoliths + Adaptive Faithful 3D Artwork Worlds!
 //    Focus 0 -> Swarm (Cursor Arrows + Crimson Corridor)
 //    Focus 1 -> Sarāb (Monochrome Radial Iris Lattice + Sage Fireflies)
-//    Focus 2 -> Fora de Eixo (Overhead Arm + Veined Cellular Membranes + Ruby Core)
+//    Focus 2 -> Fora de Eixo (Overhead Arm + Ruby Core + Crimson Eclipse)
 // ---------------------------------------------------------------------------
-function makeCardLabelTexture(beat) {
-  const c = document.createElement('canvas');
-  c.width = 1024;
-  c.height = 180;
+function drawCardLabelCanvas(c, beat) {
   const ctx = c.getContext('2d');
-  ctx.fillStyle = 'rgba(7, 10, 15, 0.94)';
+  ctx.fillStyle = 'rgba(12, 17, 24, 0.96)';
   ctx.fillRect(0, 0, c.width, c.height);
   ctx.fillStyle = beat.accent;
   ctx.fillRect(0, 0, c.width, 5);
 
   ctx.fillStyle = beat.accent;
-  ctx.font = '700 24px Consolas, "JetBrains Mono", monospace';
+  ctx.font = `700 24px ${FONT_MONO}`;
   ctx.fillText(`${beat.num}  ·  ${beat.tag}`, 34, 52);
 
-  ctx.fillStyle = '#F7F9FC';
-  ctx.font = '800 54px "Segoe UI", system-ui, sans-serif';
+  ctx.fillStyle = '#f4f6f9';
+  ctx.font = `700 52px ${FONT_SANS}`;
   ctx.fillText(beat.title, 34, 118);
 
-  ctx.fillStyle = '#B8C6D8';
-  ctx.font = '500 24px "Segoe UI", system-ui, sans-serif';
+  ctx.fillStyle = '#c8d2df';
+  ctx.font = `400 24px ${FONT_SANS}`;
   ctx.fillText(beat.subtitle, 34, 156);
+}
+
+function makeCardLabelTexture(beat) {
+  const c = document.createElement('canvas');
+  c.width = 1024;
+  c.height = 180;
+  drawCardLabelCanvas(c, beat);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  return { canvas: c, tex };
 }
 
 export function createWhoIAmScene() {
@@ -834,6 +891,7 @@ export function createWhoIAmScene() {
   const cards = [];
   const cardHitboxes = [];
   const managedVideos = [];
+  const labelAssets = [];
   const targets = [];
 
   const W = 1.62;
@@ -863,9 +921,11 @@ export function createWhoIAmScene() {
     slab.position.z = -0.022;
     cg.add(slab);
 
+    const lAsset = makeCardLabelTexture(beat);
+    labelAssets.push({ beat, ...lAsset });
     const labelMesh = new THREE.Mesh(
       new THREE.PlaneGeometry(W, LH),
-      new THREE.MeshBasicMaterial({ map: makeCardLabelTexture(beat) })
+      new THREE.MeshBasicMaterial({ map: lAsset.tex })
     );
     labelMesh.position.y = -VH * 0.5;
     labelMesh.userData = { isAct1Card: true, cardIdx: i };
@@ -891,22 +951,39 @@ export function createWhoIAmScene() {
   const sarabDec = createSarabDecoration();
   sarabDec.group.visible = false;
 
-  // Beat 03 Fora de Eixo mini-decoration: single overhead descending robotic arm + ruby core glow
+  // Beat 03 Fora de Eixo decoration: right overhead arm + balanced left ruby nucleus & crimson eclipse
   const feDecGroup = new THREE.Group();
   feDecGroup.visible = false;
   const feArm = createFaithfulForaArm(0.54);
   feDecGroup.add(feArm.root);
   const feRuby = new THREE.Mesh(
-    new THREE.IcosahedronGeometry(0.42, 3),
+    new THREE.IcosahedronGeometry(0.36, 3),
     new THREE.MeshPhysicalMaterial({
       color: 0x8a1528, emissive: 0x9e1830, emissiveIntensity: 0.65,
-      roughness: 0.25, transparent: true, opacity: 0.42, side: THREE.DoubleSide,
+      roughness: 0.25, transparent: true, opacity: 0.52, side: THREE.DoubleSide,
     })
   );
-  feRuby.position.set(0, 1.72, -2.55);
-  feDecGroup.add(feRuby);
+  feRuby.position.set(-1.62, 2.08, -2.85);
+  const feLeftEclipse = makeCrimsonEclipseDisc(0.56);
+  feLeftEclipse.position.set(-1.62, 2.08, -3.12);
+  feDecGroup.add(feRuby, feLeftEclipse);
 
   group.add(swarmDec.group, sarabDec.group, feDecGroup);
+
+  let isActActive = false;
+  let lastFocused = -1;
+
+  function syncFocusedVideo(focusIdx) {
+    managedVideos.forEach((mv, i) => {
+      if (isActActive && i === focusIdx) {
+        mv.ensureLoaded();
+        mv.video.muted = true;
+        if (mv.video.paused) mv.video.play().catch(() => {});
+      } else if (!mv.video.paused) {
+        mv.video.pause();
+      }
+    });
+  }
 
   function setFocus(focusIdx) {
     for (let i = 0; i < cards.length; i++) {
@@ -925,26 +1002,24 @@ export function createWhoIAmScene() {
     swarmDec.group.visible = (focusIdx === 0);
     sarabDec.group.visible = (focusIdx === 1);
     feDecGroup.visible     = (focusIdx === 2);
+    if (focusIdx !== lastFocused) {
+      lastFocused = focusIdx;
+      syncFocusedVideo(focusIdx);
+    }
   }
   setFocus(0);
 
-  function setPlayback(active) {
-    for (const mv of managedVideos) {
-      if (active) {
-        mv.video.muted = true;
-        mv.video.play().catch(() => {});
-      } else {
-        mv.video.pause();
-      }
-    }
+  function setPlayback(active, focusIdx = Math.max(0, lastFocused)) {
+    isActActive = Boolean(active);
+    syncFocusedVideo(focusIdx);
   }
 
   const feSh = new THREE.Vector3(2.25, 3.05, -2.20);
   const fePole = new THREE.Vector3(0.85, 0.4, -0.4);
 
-  function update(dt, nowSec, { focusIdx = 0 }) {
+  function update(dt, nowSec, { focusIdx = 0, reducedMotion = false }) {
     setFocus(focusIdx);
-    const k = 1 - Math.exp(-8.5 * dt);
+    const k = reducedMotion ? 1 : (1 - Math.exp(-8.5 * dt));
     for (let i = 0; i < cards.length; i++) {
       cards[i].position.lerp(targets[i].p, k);
       cards[i].quaternion.slerp(targets[i].q, k);
@@ -952,30 +1027,41 @@ export function createWhoIAmScene() {
       cards[i].userData.borderMat.opacity = i === focusIdx ? 0.92 : 0.32;
     }
 
-    if (focusIdx === 0) swarmDec.update(nowSec);
-    else if (focusIdx === 1) sarabDec.update(dt, nowSec);
+    if (focusIdx === 0) swarmDec.update(nowSec, reducedMotion);
+    else if (focusIdx === 1) sarabDec.update(dt, nowSec, reducedMotion);
     else if (focusIdx === 2) {
-      const w = new THREE.Vector3(1.25, 1.72 + Math.sin(nowSec * 0.7) * 0.06, -1.45);
+      const bob = reducedMotion ? 0 : Math.sin(nowSec * 0.7) * 0.06;
+      const w = new THREE.Vector3(1.32, 1.72 + bob, -1.45);
       feArm.solvePose(feSh, w, fePole, new THREE.Vector3(0, 1.66, -1.26));
-      feRuby.rotation.y += dt * 0.3;
-      feRuby.scale.setScalar(1.0 + Math.sin(nowSec * 1.4) * 0.06);
+      if (!reducedMotion) {
+        feRuby.rotation.y += dt * 0.3;
+        feRuby.scale.setScalar(1.0 + Math.sin(nowSec * 1.4) * 0.05);
+        feLeftEclipse.rotation.z -= dt * 0.08;
+      }
     }
   }
 
-  return { group, cards, hitboxes: cardHitboxes, setPlayback, update };
+  function refreshFonts() {
+    for (const item of labelAssets) {
+      drawCardLabelCanvas(item.canvas, item.beat);
+      item.tex.needsUpdate = true;
+    }
+  }
+
+  return { group, cards, hitboxes: cardHitboxes, setPlayback, update, refreshFonts };
 }
 
 // ---------------------------------------------------------------------------
 // ACT 02: SESSION OBJECTIVES — 3 Interactive Pillars + Crimson Eclipse Field
 // ---------------------------------------------------------------------------
-function drawPillarCanvas(canvas, pillar, votes = 0, focused = false) {
+function drawPillarCanvas(canvas, pillar, votes = 0, focused = false, maxVotes = 3) {
   const W = canvas.width;
   const H = canvas.height;
   const ctx = canvas.getContext('2d');
 
   const g = ctx.createLinearGradient(0, 0, 0, H);
-  g.addColorStop(0, focused ? '#131D2B' : '#0B1018');
-  g.addColorStop(1, '#070A0F');
+  g.addColorStop(0, focused ? '#141c27' : '#0c1118');
+  g.addColorStop(1, '#070a0f');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, W, H);
 
@@ -983,7 +1069,7 @@ function drawPillarCanvas(canvas, pillar, votes = 0, focused = false) {
   ctx.fillRect(0, 0, W, 10);
 
   ctx.fillStyle = pillar.accent;
-  ctx.font = '700 44px Consolas, "JetBrains Mono", monospace';
+  ctx.font = `700 44px ${FONT_MONO}`;
   ctx.textAlign = 'left';
   ctx.fillText(pillar.num, 48, 88);
 
@@ -993,13 +1079,13 @@ function drawPillarCanvas(canvas, pillar, votes = 0, focused = false) {
   ctx.lineWidth = 2.5;
   ctx.strokeRect(W - 230, 44, 186, 52);
   ctx.fillStyle = pillar.accent;
-  ctx.font = '700 24px Consolas, "JetBrains Mono", monospace';
+  ctx.font = `700 24px ${FONT_MONO}`;
   ctx.textAlign = 'center';
   ctx.fillText(pillar.tag, W - 137, 79);
 
   ctx.textAlign = 'left';
-  ctx.fillStyle = '#F7F9FC';
-  ctx.font = '800 62px "Segoe UI", system-ui, sans-serif';
+  ctx.fillStyle = '#f4f6f9';
+  ctx.font = `700 60px ${FONT_SANS}`;
   const words = pillar.title.split(' ');
   let y = 212;
   let line = '';
@@ -1013,22 +1099,23 @@ function drawPillarCanvas(canvas, pillar, votes = 0, focused = false) {
   }
   if (line) ctx.fillText(line, 48, y);
 
-  ctx.fillStyle = '#C2D0E0';
-  ctx.font = '500 32px "Segoe UI", system-ui, sans-serif';
+  ctx.fillStyle = '#c8d2df';
+  ctx.font = `400 32px ${FONT_SANS}`;
   ctx.fillText(pillar.subtitle, 48, y + 66);
 
   ctx.fillStyle = 'rgba(220, 232, 248, 0.16)';
   ctx.fillRect(48, H - 156, W - 96, 2);
 
-  ctx.fillStyle = votes > 0 ? pillar.accent : '#8A9BB0';
-  ctx.font = '700 28px Consolas, "JetBrains Mono", monospace';
+  ctx.fillStyle = votes > 0 ? pillar.accent : '#9aa9bc';
+  ctx.font = `700 28px ${FONT_MONO}`;
   ctx.fillText(votes > 0 ? `${votes} CLASS SIGNAL${votes === 1 ? '' : 'S'}` : 'CLICK TO SIGNAL INTEREST', 48, H - 96);
 
   ctx.fillStyle = 'rgba(255,255,255,0.08)';
   ctx.fillRect(48, H - 64, W - 96, 18);
   if (votes > 0) {
     ctx.fillStyle = pillar.accent;
-    const fillW = Math.min(1, votes / 8) * (W - 96);
+    const denom = Math.max(3, maxVotes);
+    const fillW = Math.min(1, votes / denom) * (W - 96);
     ctx.fillRect(48, H - 64, fillW, 18);
   }
 
@@ -1104,30 +1191,49 @@ export function createObjectivesScene() {
 
   let currentFocus = -1;
 
-  function redrawPillar(i) {
-    drawPillarCanvas(pillarObjs[i].canvas, pillarsData[i], votes[i], currentFocus === i);
-    pillarObjs[i].tex.needsUpdate = true;
+  function redrawAllPillars() {
+    const maxV = Math.max(3, ...votes);
+    for (let i = 0; i < pillarObjs.length; i++) {
+      drawPillarCanvas(pillarObjs[i].canvas, pillarsData[i], votes[i], currentFocus === i, maxV);
+      pillarObjs[i].tex.needsUpdate = true;
+    }
   }
 
   function resetVotes() {
-    for (let i = 0; i < votes.length; i++) { votes[i] = 0; redrawPillar(i); }
+    for (let i = 0; i < votes.length; i++) votes[i] = 0;
+    redrawAllPillars();
   }
 
   function setVotesArray(arr) {
     if (!Array.isArray(arr)) return;
+    let dirty = false;
     for (let i = 0; i < votes.length; i++) {
       const next = Number(arr[i] || 0);
-      if (next !== votes[i]) { votes[i] = next; redrawPillar(i); }
+      if (next !== votes[i]) { votes[i] = next; dirty = true; }
     }
+    if (dirty) redrawAllPillars();
   }
 
-  function update(dt, nowSec, { focusIdx = -1, headX = 0 }) {
+  function getPillarTopAnchor(pillarIdx, stackSlot = 0) {
+    const po = pillarObjs[pillarIdx];
+    if (!po) return [0, 2.38, -1.35];
+    const scale = po.group.scale.x || 1;
+    const offsetX = ((stackSlot % 3) - 1) * 0.26;
+    const offsetY = Math.floor(stackSlot / 3) * 0.16;
+    return [
+      po.group.position.x + offsetX,
+      po.group.position.y + (PH * 0.5 * scale) + 0.08 + offsetY,
+      po.group.position.z + 0.04,
+    ];
+  }
+
+  function update(dt, nowSec, { focusIdx = -1, headX = 0, reducedMotion = false }) {
     if (focusIdx !== currentFocus) {
       currentFocus = focusIdx;
-      for (let i = 0; i < pillarObjs.length; i++) redrawPillar(i);
+      redrawAllPillars();
     }
 
-    const k = 1 - Math.exp(-8 * dt);
+    const k = reducedMotion ? 1 : (1 - Math.exp(-8 * dt));
     for (let i = 0; i < pillarObjs.length; i++) {
       const po = pillarObjs[i];
       const isF = focusIdx === i;
@@ -1140,21 +1246,23 @@ export function createObjectivesScene() {
       po.borderMat.opacity = isF ? 1.0 : (votes[i] > 0 ? 0.72 : 0.42);
     }
 
-    // Slow dignified drift of the crimson eclipse constellation
-    eclipseNodes.forEach(({ disc, spec }, i) => {
-      disc.position.x = spec.x + Math.sin(nowSec * 0.35 + i) * 0.08 + headX * 0.14;
-      disc.position.y = spec.y + Math.cos(nowSec * 0.28 + i * 1.3) * 0.06;
-    });
+    // Slow dignified drift of the crimson eclipse constellation (static under reduced motion)
+    if (!reducedMotion) {
+      eclipseNodes.forEach(({ disc, spec }, i) => {
+        disc.position.x = spec.x + Math.sin(nowSec * 0.35 + i) * 0.08 + headX * 0.14;
+        disc.position.y = spec.y + Math.cos(nowSec * 0.28 + i * 1.3) * 0.06;
+      });
+    }
   }
 
-  return { group, hitboxes, votes, resetVotes, setVotesArray, update };
+  return { group, hitboxes, votes, resetVotes, setVotesArray, getPillarTopAnchor, update, refreshFonts: redrawAllPillars };
 }
 
 // ---------------------------------------------------------------------------
 // ACT 03: THE WORK — Monumental Fora de Eixo Live Video + Overhead Articulated
 //         Robotic Arms (exact stage.cpp) + Silky Veined Cellular Membranes + Ruby Core
 // ---------------------------------------------------------------------------
-export function createWorkShowcaseScene() {
+export function createWorkShowcaseScene({ onSoundChange } = {}) {
   const group = new THREE.Group();
   const clips = ACT_META[3].clips;
   const managedClips = clips.map((c) => createManagedVideo(c.url));
@@ -1164,11 +1272,12 @@ export function createWorkShowcaseScene() {
     return t;
   });
 
-  // Monumental 16:9 Cinema Frame with Fora de Eixo roller drawbars & ember witness pins (stage.cpp!)
+  // Monumental 16:9 Cinema Frame elevated cleanly above the 13" bottom editorial card
   const SW = 2.46;
   const SH = 1.384;
+  const SCREEN_Y = 1.88;
   const screenGroup = new THREE.Group();
-  screenGroup.position.set(0, 1.66, -1.28);
+  screenGroup.position.set(0, SCREEN_Y, -1.28);
   group.add(screenGroup);
 
   const screenMat = new THREE.MeshBasicMaterial({ map: posterTextures[0] });
@@ -1204,8 +1313,8 @@ export function createWorkShowcaseScene() {
   const armR = createFaithfulForaArm(0.55);
   group.add(armL.root, armR.root);
 
-  const shL = new THREE.Vector3(-2.55, 3.12, -2.15);
-  const shR = new THREE.Vector3( 2.55, 3.12, -2.15);
+  const shL = new THREE.Vector3(-2.55, 3.26, -2.15);
+  const shR = new THREE.Vector3( 2.55, 3.26, -2.15);
   const poleL = new THREE.Vector3(-0.85, 0.35, -0.35);
   const poleR = new THREE.Vector3( 0.85, 0.35, -0.35);
 
@@ -1223,19 +1332,19 @@ export function createWorkShowcaseScene() {
   const veilGeoL = new THREE.PlaneGeometry(1.45, 2.05, 18, 24);
   const veilBaseL = new Float32Array(veilGeoL.attributes.position.array);
   const veilL = new THREE.Mesh(veilGeoL, veilMat);
-  veilL.position.set(-1.95, 1.66, -1.92);
+  veilL.position.set(-1.95, SCREEN_Y, -1.92);
   veilL.rotation.y = 0.38;
 
   const veilGeoR = new THREE.PlaneGeometry(1.45, 2.05, 18, 24);
   const veilBaseR = new Float32Array(veilGeoR.attributes.position.array);
   const veilR = new THREE.Mesh(veilGeoR, veilMat);
-  veilR.position.set(1.95, 1.66, -1.92);
+  veilR.position.set(1.95, SCREEN_Y, -1.92);
   veilR.rotation.y = -0.38;
   group.add(veilL, veilR);
 
   // FAITHFUL 3D DECORATION #3: Folded Translucent Ruby-Crimson Silk Nucleus + Silver Eclipse behind the screen
   const rubyGroup = new THREE.Group();
-  rubyGroup.position.set(0, 1.66, -2.12);
+  rubyGroup.position.set(0, SCREEN_Y, -2.12);
   const rubyMat = new THREE.MeshPhysicalMaterial({
     color: 0x8c1626,
     emissive: 0xb51f36,
@@ -1259,10 +1368,11 @@ export function createWorkShowcaseScene() {
   let activeClipIdx = 0;
   let isPlaying = true;
   let soundEnabled = false;
+  let playPending = false;
 
   managedClips.forEach((mc, idx) => {
     mc.video.addEventListener('loadeddata', () => {
-      if (idx === activeClipIdx) {
+      if (idx === activeClipIdx && screenMat.map !== mc.tex) {
         screenMat.map = mc.tex;
         screenMat.needsUpdate = true;
       }
@@ -1270,27 +1380,43 @@ export function createWorkShowcaseScene() {
   });
 
   function applyMediaState({ active = false, clipIdx = 0, playing = true, seekTime = null }) {
-    activeClipIdx = clipIdx % managedClips.length;
+    const nextClip = clipIdx % managedClips.length;
+    const clipChanged = nextClip !== activeClipIdx;
+    activeClipIdx = nextClip;
     isPlaying = playing;
 
     managedClips.forEach((mc, idx) => {
       if (active && idx === activeClipIdx) {
+        mc.ensureLoaded();
         mc.video.muted = !soundEnabled;
-        screenMat.map = mc.video.readyState >= 2 ? mc.tex : posterTextures[idx];
-        screenMat.needsUpdate = true;
+        const desiredMap = mc.video.readyState >= 2 ? mc.tex : posterTextures[idx];
+        if (screenMat.map !== desiredMap) {
+          screenMat.map = desiredMap;
+          screenMat.needsUpdate = true;
+        }
         if (typeof seekTime === 'number' && !Number.isNaN(seekTime) && mc.video.readyState >= 1) {
-          if (Math.abs(mc.video.currentTime - seekTime) > 1.1) {
+          if (Math.abs(mc.video.currentTime - seekTime) > 1.2) {
             try { mc.video.currentTime = seekTime; } catch {}
           }
         }
         if (playing) {
-          mc.video.play().catch(() => {
-            mc.video.muted = true; soundEnabled = false; mc.video.play().catch(() => {});
-          });
-        } else {
+          if ((mc.video.paused || clipChanged) && !playPending) {
+            playPending = true;
+            mc.video.play().then(() => {
+              playPending = false;
+            }).catch(() => {
+              playPending = false;
+              const wasSoundOn = soundEnabled;
+              mc.video.muted = true;
+              soundEnabled = false;
+              if (wasSoundOn && onSoundChange) onSoundChange(false, true);
+              mc.video.play().catch(() => {});
+            });
+          }
+        } else if (!mc.video.paused) {
           mc.video.pause();
         }
-      } else {
+      } else if (!mc.video.paused) {
         mc.video.pause();
       }
     });
@@ -1301,7 +1427,13 @@ export function createWorkShowcaseScene() {
     const activeVid = managedClips[activeClipIdx]?.video;
     if (activeVid) {
       activeVid.muted = !soundEnabled;
-      if (isPlaying) activeVid.play().catch(() => {});
+      if (isPlaying && activeVid.paused) {
+        activeVid.play().catch(() => {
+          soundEnabled = false;
+          activeVid.muted = true;
+          if (onSoundChange) onSoundChange(false, true);
+        });
+      }
     }
     return soundEnabled;
   }
@@ -1310,30 +1442,40 @@ export function createWorkShowcaseScene() {
     return managedClips[activeClipIdx]?.video?.currentTime || 0;
   }
 
-  function update(dt, nowSec, { headX = 0 }) {
-    const sway = Math.sin(nowSec * 0.55) * 0.03 + THREE.MathUtils.clamp(headX, -0.6, 0.6) * 0.05;
+  function getProgress() {
+    const v = managedClips[activeClipIdx]?.video;
+    if (!v) return { current: 0, duration: 0 };
+    return {
+      current: Number.isFinite(v.currentTime) ? v.currentTime : 0,
+      duration: Number.isFinite(v.duration) ? v.duration : 0,
+    };
+  }
+
+  function update(dt, nowSec, { headX = 0, reducedMotion = false }) {
+    const sway = reducedMotion ? 0 : (Math.sin(nowSec * 0.55) * 0.03 + THREE.MathUtils.clamp(headX, -0.6, 0.6) * 0.05);
     screenGroup.rotation.y = THREE.MathUtils.lerp(screenGroup.rotation.y, -sway * 0.5, 1 - Math.exp(-3 * dt));
 
-    // Overhead articulated robotic arms track the exact left & right roller grip points via 2-bone IK!
-    const gripL = new THREE.Vector3(-SW * 0.5 - 0.22, 1.66 + Math.sin(nowSec * 0.6) * 0.03, -1.36 + sway * 0.5);
-    const gripR = new THREE.Vector3( SW * 0.5 + 0.22, 1.66 - Math.sin(nowSec * 0.6) * 0.03, -1.36 - sway * 0.5);
-    armL.solvePose(shL, gripL, poleL, new THREE.Vector3(-SW * 0.5, 1.66, -1.28));
-    armR.solvePose(shR, gripR, poleR, new THREE.Vector3( SW * 0.5, 1.66, -1.28));
+    const bob = reducedMotion ? 0 : Math.sin(nowSec * 0.6) * 0.03;
+    const gripL = new THREE.Vector3(-SW * 0.5 - 0.22, SCREEN_Y + bob, -1.36 + sway * 0.5);
+    const gripR = new THREE.Vector3( SW * 0.5 + 0.22, SCREEN_Y - bob, -1.36 - sway * 0.5);
+    armL.solvePose(shL, gripL, poleL, new THREE.Vector3(-SW * 0.5, SCREEN_Y, -1.28));
+    armR.solvePose(shR, gripR, poleR, new THREE.Vector3( SW * 0.5, SCREEN_Y, -1.28));
 
-    // Smooth silky wave motion on veined cellular membranes
-    const pL = veilGeoL.attributes.position.array;
-    const pR = veilGeoR.attributes.position.array;
-    for (let i = 0; i < pL.length; i += 3) {
-      const bx = veilBaseL[i], by = veilBaseL[i + 1];
-      pL[i + 2] = veilBaseL[i + 2] + Math.sin(by * 2.2 - nowSec * 1.15) * Math.cos(bx * 1.8 + nowSec * 0.6) * 0.14;
-      pR[i + 2] = veilBaseR[i + 2] + Math.sin(by * 2.2 - nowSec * 1.15 + 0.9) * Math.cos(bx * 1.8 - nowSec * 0.6) * 0.14;
+    if (!reducedMotion) {
+      const pL = veilGeoL.attributes.position.array;
+      const pR = veilGeoR.attributes.position.array;
+      for (let i = 0; i < pL.length; i += 3) {
+        const bx = veilBaseL[i], by = veilBaseL[i + 1];
+        pL[i + 2] = veilBaseL[i + 2] + Math.sin(by * 2.2 - nowSec * 1.15) * Math.cos(bx * 1.8 + nowSec * 0.6) * 0.14;
+        pR[i + 2] = veilBaseR[i + 2] + Math.sin(by * 2.2 - nowSec * 1.15 + 0.9) * Math.cos(bx * 1.8 - nowSec * 0.6) * 0.14;
+      }
+      veilGeoL.attributes.position.needsUpdate = true;
+      veilGeoR.attributes.position.needsUpdate = true;
+
+      rubyOuter.rotation.y += dt * 0.18;
+      rubyOuter.rotation.x += dt * 0.09;
+      eclipseBack.rotation.z += dt * 0.04;
     }
-    veilGeoL.attributes.position.needsUpdate = true;
-    veilGeoR.attributes.position.needsUpdate = true;
-
-    rubyOuter.rotation.y += dt * 0.18;
-    rubyOuter.rotation.x += dt * 0.09;
-    eclipseBack.rotation.z += dt * 0.04;
   }
 
   return {
@@ -1344,6 +1486,7 @@ export function createWorkShowcaseScene() {
     setSound,
     isSoundOn: () => soundEnabled,
     getCurrentTime,
+    getProgress,
     update,
   };
 }

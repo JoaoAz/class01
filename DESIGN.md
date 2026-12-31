@@ -102,7 +102,7 @@ Restrained obsidian darkroom neutrals accented by warm champagne, cool signal sk
 - **Signal Sky** (`#8ad4f5`): Active Student Signal mode indicator and Director camera highlight.
 
 ### Secondary
-- **Co-Edit Mint** (`#7be8b8`): Active Student Co-Edit state and selected ping chip.
+- **Signal Mint** (`#7be8b8`): Live connected indicator, active ping chip, and default student 3D beacon color.
 - **Danger Rose** (`#f090a2`): Private Host warnings (`Lock & Forget`, invalid passcode feedback).
 
 ### Neutral
