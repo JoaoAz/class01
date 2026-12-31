@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
   <title>Making Before Knowing — WebXR Live Stage</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='%23070a0f'/><circle cx='16' cy='16' r='10' fill='none' stroke='%2342beff' stroke-width='2.5'/></svg>" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='%23070a0f'/><circle cx='16' cy='16' r='10' fill='none' stroke='%235ec4f0' stroke-width='2.5'/></svg>" />
   <script type="importmap">
     {
       "imports": {
@@ -15,12 +15,14 @@
   <style>
     :root {
       --bg: #070a0f;
-      --glass: rgba(11, 16, 24, 0.82);
-      --border: rgba(66, 190, 255, 0.28);
-      --border-soft: rgba(180, 205, 230, 0.16);
-      --ink: #f3f5f8;
-      --muted: #98a8bc;
-      --cyan: #42beff;
+      --glass: rgba(10, 14, 21, 0.84);
+      --glass-strong: rgba(9, 13, 20, 0.94);
+      --border: rgba(94, 196, 240, 0.30);
+      --border-soft: rgba(185, 205, 228, 0.16);
+      --ink: #f5f7fa;
+      --ink-soft: #c7d1de;
+      --muted: #8f9fb3;
+      --cyan: #5ec4f0;
       --champ: #e2d4b7;
       --bord: #d95b74;
       --ok: #3de09a;
@@ -33,168 +35,199 @@
     }
     #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
 
+    /* Compact 13-inch friendly HUD frame (maximizes open 3D stage area) */
     .hud {
       position: fixed; inset: 0; pointer-events: none; z-index: 10;
       display: flex; flex-direction: column; justify-content: space-between;
-      padding: 18px 22px; transition: opacity 0.28s ease;
+      padding: 14px 18px 16px; transition: opacity 0.25s ease;
     }
     body.hud-hidden .hud { opacity: 0; }
-    .row { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
-    .group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; pointer-events: auto; }
+    .top-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .bottom-row { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+    .group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; pointer-events: auto; }
 
     .pill {
       background: var(--glass); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
       border: 1px solid var(--border-soft); border-radius: 6px;
-      padding: 8px 13px; display: inline-flex; align-items: center; gap: 9px;
-      font-family: 'JetBrains Mono', Consolas, monospace; font-size: 11px; letter-spacing: 0.04em;
+      padding: 6px 11px; display: inline-flex; align-items: center; gap: 8px;
+      font-family: 'JetBrains Mono', Consolas, monospace; font-size: 10.5px; letter-spacing: 0.04em;
+      color: var(--ink-soft);
     }
-    .pill.interactive-on { border-color: var(--ok); color: var(--ok); background: rgba(14, 34, 28, 0.85); }
+    .pill.interactive-on { border-color: var(--ok); color: var(--ok); background: rgba(12, 32, 26, 0.88); }
     .pill.signal-on { border-color: var(--cyan); color: var(--cyan); }
-    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
-    .dot.live { background: var(--ok); box-shadow: 0 0 10px var(--ok); }
-    .dot.host { background: var(--cyan); box-shadow: 0 0 10px var(--cyan); }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex: none; }
+    .dot.live { background: var(--ok); box-shadow: 0 0 9px var(--ok); }
+    .dot.host { background: var(--cyan); box-shadow: 0 0 9px var(--cyan); }
     .dot.warn { background: var(--champ); }
+    .role-badge { color: var(--cyan); font-weight: 700; }
+    .role-badge.viewer { color: var(--ok); }
 
     button {
-      font-family: 'JetBrains Mono', Consolas, monospace; font-size: 11px; font-weight: 600;
-      letter-spacing: 0.05em; text-transform: uppercase;
+      font-family: 'JetBrains Mono', Consolas, monospace; font-size: 10.5px; font-weight: 600;
+      letter-spacing: 0.045em; text-transform: uppercase;
       color: var(--ink); background: var(--glass); backdrop-filter: blur(12px);
       border: 1px solid var(--border-soft); border-radius: 6px;
-      padding: 8px 13px; cursor: pointer; transition: all 0.16s ease;
+      padding: 6px 10px; cursor: pointer; transition: all 0.15s ease;
     }
     button:hover { border-color: var(--cyan); color: var(--cyan); }
-    button.active { background: rgba(66, 190, 255, 0.18); border-color: var(--cyan); color: var(--cyan); }
+    button.active { background: rgba(94, 196, 240, 0.20); border-color: var(--cyan); color: var(--cyan); }
+    button.scene-active { background: rgba(226, 212, 183, 0.20); border-color: var(--champ); color: var(--champ); }
     button.mode-coedit { background: rgba(61, 224, 154, 0.18); border-color: var(--ok); color: var(--ok); }
-    button.mode-signal { background: rgba(66, 190, 255, 0.14); border-color: var(--cyan); color: var(--cyan); }
+    button.mode-signal { background: rgba(94, 196, 240, 0.15); border-color: var(--cyan); color: var(--cyan); }
     button.xr-primary {
       background: var(--cyan); color: #04131e; border-color: var(--cyan);
-      padding: 9px 15px; box-shadow: 0 0 22px rgba(66, 190, 255, 0.35);
+      padding: 7px 12px; box-shadow: 0 0 18px rgba(94, 196, 240, 0.30);
     }
-    button.xr-primary:hover { background: #74d1ff; color: #04131e; }
+    button.xr-primary:hover { background: #84d6f8; color: #04131e; }
     button.xr-secondary { border-color: var(--champ); color: var(--champ); }
     button.xr-secondary:hover { background: rgba(226, 212, 183, 0.14); }
     button.danger { border-color: rgba(217, 91, 116, 0.55); color: #f48ca1; }
     button.danger:hover { border-color: var(--bord); background: rgba(217, 91, 116, 0.16); color: #ffd4dc; }
-    button:disabled { opacity: 0.38; cursor: not-allowed; }
+    button:disabled { opacity: 0.36; cursor: not-allowed; }
+    .mini-btn { padding: 4px 8px; font-size: 9.5px; }
 
-    /* Student Signal Bar (bottom-left in Viewer mode) */
+    /* 13-inch Exhibition Editorial Caption (always crisp HTML vector typography!) */
+    .editorial-card {
+      background: rgba(8, 12, 19, 0.86); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--border-soft); border-left: 3px solid var(--champ);
+      border-radius: 7px; padding: 11px 16px 12px;
+      max-width: min(620px, 56vw); pointer-events: auto;
+      box-shadow: 0 12px 34px rgba(0, 0, 0, 0.48);
+    }
+    .editorial-top {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      flex-wrap: wrap; margin-bottom: 4px;
+    }
+    .editorial-kicker {
+      font-family: 'JetBrains Mono', Consolas, monospace; font-size: 10px;
+      letter-spacing: 0.10em; text-transform: uppercase; color: var(--champ); font-weight: 700;
+    }
+    .state-badges { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+    .state-chip {
+      font-family: 'JetBrains Mono', Consolas, monospace; font-size: 9.5px;
+      letter-spacing: 0.06em; padding: 2px 7px; border-radius: 4px;
+      border: 1px solid var(--border-soft); color: var(--muted);
+      background: rgba(255,255,255,0.03);
+    }
+    .state-chip.on { border-color: var(--champ); color: var(--ink); background: rgba(226, 212, 183, 0.18); font-weight: 700; }
+    .editorial-headline {
+      margin: 0 0 4px; font-size: 18.5px; font-weight: 650; line-height: 1.24;
+      color: var(--ink); letter-spacing: -0.01em;
+    }
+    .editorial-body {
+      margin: 0; font-size: 12.8px; line-height: 1.42; color: var(--ink-soft);
+    }
+
+    /* Bottom-right compact stack: Student Ping Bar + Hide HUD */
+    .bottom-right {
+      display: flex; flex-direction: column; align-items: flex-end; gap: 7px; pointer-events: auto;
+    }
     .signal-bar {
       background: var(--glass); backdrop-filter: blur(12px);
-      border: 1px solid var(--border-soft); border-radius: 8px;
-      padding: 8px 12px; display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
-      pointer-events: auto;
+      border: 1px solid var(--border-soft); border-radius: 7px;
+      padding: 6px 10px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+      max-width: min(500px, 40vw);
     }
     .signal-bar.hidden { display: none; }
     .signal-label {
-      font-family: 'JetBrains Mono', Consolas, monospace; font-size: 10px;
-      color: var(--cyan); text-transform: uppercase; letter-spacing: 0.08em; margin-right: 2px;
+      font-family: 'JetBrains Mono', Consolas, monospace; font-size: 9.5px;
+      color: var(--cyan); text-transform: uppercase; letter-spacing: 0.08em;
     }
     .chip {
-      padding: 5px 9px; font-size: 10.5px; text-transform: none; letter-spacing: 0.01em;
+      padding: 4px 8px; font-size: 10px; text-transform: none; letter-spacing: 0.01em;
       border-radius: 4px; background: rgba(255,255,255,0.04);
     }
     .chip.selected { background: rgba(61, 224, 154, 0.22); border-color: var(--ok); color: var(--ok); }
     .note-input {
       background: rgba(255,255,255,0.06); border: 1px solid var(--border-soft); border-radius: 4px;
-      color: var(--ink); font-family: 'Segoe UI', system-ui, sans-serif; font-size: 12px;
-      padding: 5px 9px; width: 155px; outline: none; user-select: text; -webkit-user-select: text;
+      color: var(--ink); font-family: 'Segoe UI', system-ui, sans-serif; font-size: 11.5px;
+      padding: 4px 8px; width: 128px; outline: none; user-select: text; -webkit-user-select: text;
     }
     .note-input:focus { border-color: var(--cyan); }
     .note-input::placeholder { color: var(--muted); }
 
+    .mini-footer {
+      display: flex; align-items: center; gap: 8px;
+      font-family: 'JetBrains Mono', Consolas, monospace; font-size: 10px; color: var(--muted);
+    }
+
+    /* Share Drawer */
     .drawer {
-      position: fixed; right: 22px; top: 112px; width: min(420px, calc(100vw - 44px));
-      background: rgba(9, 13, 20, 0.95); backdrop-filter: blur(16px);
+      position: fixed; right: 18px; top: 96px; width: min(410px, calc(100vw - 36px));
+      background: var(--glass-strong); backdrop-filter: blur(16px);
       border: 1px solid var(--border); border-radius: 8px;
-      padding: 16px 18px; pointer-events: auto; z-index: 12;
+      padding: 15px 17px; pointer-events: auto; z-index: 14;
       box-shadow: 0 18px 50px rgba(0, 0, 0, 0.65);
     }
     .drawer.hidden { display: none; }
     .drawer h2 {
-      margin: 0 0 6px; font-size: 13px; letter-spacing: 0.1em; text-transform: uppercase;
+      margin: 0 0 6px; font-size: 12.5px; letter-spacing: 0.1em; text-transform: uppercase;
       font-family: 'JetBrains Mono', Consolas, monospace; color: var(--cyan);
     }
-    .drawer p { margin: 0 0 12px; font-size: 12.5px; color: var(--muted); line-height: 1.45; }
+    .drawer p { margin: 0 0 10px; font-size: 12px; color: var(--muted); line-height: 1.45; }
     .url-box {
       background: rgba(255,255,255,0.04); border: 1px solid var(--border-soft); border-radius: 5px;
-      padding: 9px 10px; margin-bottom: 10px; font-family: 'JetBrains Mono', Consolas, monospace;
+      padding: 8px 10px; margin-bottom: 10px; font-family: 'JetBrains Mono', Consolas, monospace;
       font-size: 11px; color: var(--ink); word-break: break-all; user-select: text; -webkit-user-select: text;
     }
     .url-box-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px; }
-    .url-label {
-      display: block; font-size: 9.5px; color: var(--champ); text-transform: uppercase;
-      letter-spacing: 0.1em;
-    }
-    .private-box {
-      border-top: 1px solid var(--border-soft); margin-top: 12px; padding-top: 12px;
-    }
+    .url-label { font-size: 9.5px; color: var(--champ); text-transform: uppercase; letter-spacing: 0.1em; }
+    .private-box { border-top: 1px solid var(--border-soft); margin-top: 10px; padding-top: 10px; }
     .private-box .url-box { border-color: rgba(217, 91, 116, 0.42); background: rgba(45, 16, 24, 0.35); }
     .private-box .url-label { color: #f48ca1; }
-    .mini-btn { padding: 4px 8px; font-size: 9.5px; }
 
     /* Host Authorization Modal */
     .modal-backdrop {
-      position: fixed; inset: 0; background: rgba(4, 7, 12, 0.78);
+      position: fixed; inset: 0; background: rgba(4, 7, 12, 0.80);
       backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
       display: flex; align-items: center; justify-content: center;
       padding: 20px; z-index: 30;
     }
     .modal-backdrop.hidden { display: none; }
     .modal-card {
-      width: min(410px, 100%);
-      background: rgba(10, 15, 23, 0.96);
-      border: 1px solid var(--border);
-      border-radius: 10px; padding: 22px 22px 20px;
+      width: min(400px, 100%); background: var(--glass-strong);
+      border: 1px solid var(--border); border-radius: 10px; padding: 20px;
       box-shadow: 0 24px 64px rgba(0, 0, 0, 0.75);
     }
     .modal-card h2 {
-      margin: 0 0 8px; font-size: 13.5px; letter-spacing: 0.1em; text-transform: uppercase;
+      margin: 0 0 8px; font-size: 13px; letter-spacing: 0.1em; text-transform: uppercase;
       font-family: 'JetBrains Mono', Consolas, monospace; color: var(--cyan);
     }
     .modal-card p { margin: 0 0 14px; font-size: 12.5px; color: var(--muted); line-height: 1.5; }
     .auth-input {
-      width: 100%; padding: 10px 12px; border-radius: 6px;
+      width: 100%; padding: 9px 12px; border-radius: 6px;
       background: rgba(255,255,255,0.06); border: 1px solid var(--border-soft);
       color: var(--ink); font-family: 'JetBrains Mono', Consolas, monospace; font-size: 13px;
       outline: none; user-select: text; -webkit-user-select: text; margin-bottom: 10px;
     }
     .auth-input:focus { border-color: var(--cyan); }
-    .auth-check {
-      display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted);
-      margin-bottom: 12px; cursor: pointer;
-    }
-    .auth-error {
-      min-height: 18px; font-size: 11.5px; color: #f48ca1;
-      font-family: 'JetBrains Mono', Consolas, monospace; margin-bottom: 10px;
-    }
+    .auth-check { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); margin-bottom: 10px; cursor: pointer; }
+    .auth-error { min-height: 18px; font-size: 11px; color: #f48ca1; font-family: 'JetBrains Mono', Consolas, monospace; margin-bottom: 10px; }
     .modal-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 
-    .hint {
-      background: var(--glass); backdrop-filter: blur(10px);
-      border: 1px solid var(--border-soft); border-radius: 6px;
-      padding: 8px 12px; font-family: 'JetBrains Mono', Consolas, monospace;
-      font-size: 10.5px; color: var(--muted); pointer-events: auto;
-    }
-    .hint strong { color: var(--ink); }
-    .role-badge { color: var(--cyan); font-weight: 700; }
-    .role-badge.viewer { color: var(--ok); }
     .toast {
-      position: fixed; left: 50%; top: 112px; transform: translateX(-50%);
-      background: rgba(11, 16, 24, 0.94); border: 1px solid var(--cyan);
-      color: var(--ink); padding: 8px 16px; border-radius: 6px;
-      font-family: 'JetBrains Mono', Consolas, monospace; font-size: 11.5px;
-      opacity: 0; pointer-events: none; transition: opacity 0.25s ease; z-index: 25;
+      position: fixed; left: 50%; top: 96px; transform: translateX(-50%);
+      background: rgba(10, 15, 23, 0.94); border: 1px solid var(--cyan);
+      color: var(--ink); padding: 7px 14px; border-radius: 6px;
+      font-family: 'JetBrains Mono', Consolas, monospace; font-size: 11px;
+      opacity: 0; pointer-events: none; transition: opacity 0.22s ease; z-index: 25;
     }
     .toast.show { opacity: 1; }
+
+    @media (max-width: 980px) {
+      .editorial-card { max-width: 100%; }
+      .signal-bar { max-width: 100%; }
+      .bottom-right { align-items: flex-start; width: 100%; }
+    }
   </style>
 </head>
 <body>
   <canvas id="stage"></canvas>
 
   <div class="hud">
-    <div class="row">
+    <div class="top-row">
       <div class="group">
-        <div class="pill">
+        <div class="pill" id="statusPill">
           <span class="dot" id="statusDot"></span>
           <span class="role-badge viewer" id="roleBadge">VIEWER</span>
           <span id="statusText">Connecting…</span>
@@ -203,54 +236,68 @@
           <span id="presenceText">0 viewers · waiting for host</span>
         </div>
         <div class="pill signal-on" id="studentPermPill" style="display:none">
-          <span id="studentPermText">SIGNAL · Click panel to ping</span>
+          <span id="studentPermText">SIGNAL ON · Click to ping</span>
         </div>
       </div>
 
+      <!-- Host Controls (cryptographically unlocked only) -->
       <div class="group" id="hostControls" style="display:none">
-        <button id="btnMR" class="xr-primary" disabled>Enter MR</button>
-        <button id="btnVR" class="xr-secondary" disabled>Enter VR</button>
-        <button id="btnInteractive" class="mode-signal">Students: Signal (I)</button>
-        <button id="btnClearPings">Clear Pings</button>
-        <button id="btnLayout">Layout: Arc</button>
-        <button id="btnPalette">Palette: Silver Noir</button>
+        <button id="btnMR" class="xr-primary" disabled>MR</button>
+        <button id="btnVR" class="xr-secondary" disabled>VR</button>
+        <button class="scene-btn scene-active" data-scene="0">01 Stage</button>
+        <button class="scene-btn" data-scene="1">02 Opacity</button>
+        <button class="scene-btn" data-scene="2">03 Swarm</button>
+        <button class="scene-btn" data-scene="3">04 Subtract</button>
+        <button id="btnSceneAction" class="xr-secondary">Focus Next</button>
+        <button id="btnInteractive" class="mode-signal">Signal (I)</button>
+        <button id="btnClearPings">Clear</button>
         <button id="btnReset">Reset (R)</button>
         <button id="btnShare">Share</button>
-        <button id="btnSwitchViewer">Preview Student</button>
+        <button id="btnSwitchViewer">Preview</button>
       </div>
 
+      <!-- Student Controls (clean single strip — NEVER exposes Host) -->
       <div class="group" id="viewerControls">
         <button id="btnCamDirector" class="active">1 · Director</button>
-        <button id="btnCamOrbit">2 · Free Orbit</button>
-        <button id="btnCamPov">3 · Host POV</button>
+        <button id="btnCamOrbit">2 · Orbit</button>
+        <button id="btnCamPov">3 · POV</button>
         <button id="btnShareV">Share</button>
       </div>
     </div>
 
-    <div class="row" style="align-items:flex-end">
-      <div style="display:flex; flex-direction:column; gap:8px; align-items:flex-start">
+    <div class="bottom-row">
+      <!-- Razor-sharp 2D Editorial Caption (always legible on 13" laptops!) -->
+      <div class="editorial-card" id="editorialCard">
+        <div class="editorial-top">
+          <span class="editorial-kicker" id="edKicker">ACT I · SPATIAL CURATION</span>
+          <div class="state-badges" id="edBadges"></div>
+        </div>
+        <h1 class="editorial-headline" id="edHeadline">Making Before Knowing</h1>
+        <p class="editorial-body" id="edBody">Live spatial prototypes where the 3D form adapts to each artistic concept.</p>
+      </div>
+
+      <!-- Compact bottom-right Student Signal Bar + Hide HUD -->
+      <div class="bottom-right">
         <div class="signal-bar hidden" id="signalBar">
-          <span class="signal-label">Ping Tag:</span>
+          <span class="signal-label">Ping:</span>
           <button class="chip selected" data-note="Look here">Look here</button>
           <button class="chip" data-note="Too literal">Too literal</button>
           <button class="chip" data-note="Scale">Scale</button>
           <button class="chip" data-note="Remove?">Remove?</button>
-          <input class="note-input" id="customNoteInput" type="text" maxlength="24" placeholder="Custom note…" />
+          <input class="note-input" id="customNoteInput" type="text" maxlength="24" placeholder="Note…" />
         </div>
-        <div class="hint" id="bottomHint">
-          <strong>VIEWER</strong> · Click any panel to drop a 3D beacon · <strong>1 / 2 / 3</strong> camera · <strong>H</strong> hide HUD
+        <div class="mini-footer">
+          <span id="bottomActionHint">Click artefact to ping · 1/2/3 camera</span>
+          <button id="btnHideHud" class="mini-btn">Hide HUD (H)</button>
         </div>
-      </div>
-      <div class="group">
-        <button id="btnHideHud">Hide HUD (H)</button>
       </div>
     </div>
   </div>
 
   <!-- Share Drawer: NEVER renders Host URL for students -->
   <div class="drawer hidden" id="urlDrawer">
-    <div class="row" style="align-items:center; margin-bottom:6px">
-      <h2 id="drawerTitle">Student Stage Link</h2>
+    <div class="top-row" style="margin-bottom:6px">
+      <h2>Student Stage Link</h2>
       <button id="btnCloseDrawer" class="mini-btn">Close</button>
     </div>
     <p>Share this link with students on desktop or mobile browsers. Room: <strong id="roomCodeLabel">class01</strong></p>
@@ -262,7 +309,6 @@
       <span id="viewerUrlText">loading…</span>
     </div>
 
-    <!-- Strictly Host-only private section (never populated in Viewer mode) -->
     <div class="private-box" id="hostPrivateSection" style="display:none">
       <div class="url-box">
         <div class="url-box-row">
@@ -276,12 +322,12 @@
       </div>
       <div style="display:flex; justify-content:space-between; align-items:center; gap:8px">
         <span style="font-size:11px; color:var(--muted)">Authorized via ECDSA P-256 on this device.</span>
-        <button id="btnSignOutHost" class="mini-btn danger">Lock &amp; Forget Device</button>
+        <button id="btnSignOutHost" class="mini-btn danger">Lock &amp; Forget</button>
       </div>
     </div>
   </div>
 
-  <!-- Host Authorization Modal (shown ONLY when requesting ?role=host without cached authorization) -->
+  <!-- Host Authorization Modal -->
   <div class="modal-backdrop hidden" id="hostAuthModal" role="dialog" aria-modal="true">
     <div class="modal-card">
       <h2>Host Authorization Required</h2>

@@ -124,6 +124,7 @@ export class LiveSyncClient {
     onHostOffline,
     onStudentPing,
     onStudentPanel,
+    onStudentInteract,
     onClearPings,
   }) {
     this.room = room.replace(/[^a-zA-Z0-9_-]/g, '') || 'class01';
@@ -144,6 +145,7 @@ export class LiveSyncClient {
     this.onHostOffline = onHostOffline || (() => {});
     this.onStudentPing = onStudentPing || (() => {});
     this.onStudentPanel = onStudentPanel || (() => {});
+    this.onStudentInteract = onStudentInteract || (() => {});
     this.onClearPings = onClearPings || (() => {});
 
     this.transport = 'detecting';
@@ -240,6 +242,8 @@ export class LiveSyncClient {
       const snapObj = {
         type: 'snapshot',
         room: this.room,
+        sceneIdx: payload.sceneIdx ?? 0,
+        sceneState: payload.sceneState || null,
         layout: payload.layout,
         palette: payload.palette,
         focusedPanel: payload.focusedPanel,
@@ -294,6 +298,20 @@ export class LiveSyncClient {
       tag: this.shortTag,
       color: this.color,
       ...panelData,
+      ts: Date.now(),
+    });
+    if (this.transport === 'local') this.ws?.send(msg);
+    else this._mqttPub(`${this.topicPrefix}/student`, msg, false);
+  }
+
+  sendStudentInteract(data) {
+    if (!this.connected) return;
+    const msg = JSON.stringify({
+      type: 'student_interact',
+      sender: this.clientId,
+      tag: this.shortTag,
+      color: this.color,
+      ...data,
       ts: Date.now(),
     });
     if (this.transport === 'local') this.ws?.send(msg);
@@ -358,6 +376,8 @@ export class LiveSyncClient {
         this.onStudentPing(msg);
       } else if (msg.type === 'student_panel') {
         this.onStudentPanel(msg);
+      } else if (msg.type === 'student_interact') {
+        this.onStudentInteract(msg);
       }
     };
 
@@ -514,6 +534,7 @@ export class LiveSyncClient {
       // Unsigned student channel NEVER accepts clear_pings or Host commands
       if (msg.type === 'student_ping') this.onStudentPing(msg);
       else if (msg.type === 'student_panel') this.onStudentPanel(msg);
+      else if (msg.type === 'student_interact') this.onStudentInteract(msg);
       return;
     }
 

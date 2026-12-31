@@ -122,7 +122,8 @@ function defaultArcPanels() {
 }
 
 const roomState = {
-  layout: 'arc', palette: 0, focusedPanel: -1, interactiveMode: 'signal', panels: defaultArcPanels(),
+  sceneIdx: 0, sceneState: { regime: 1, metaphor: 0, layers: [true, true, true, true] },
+  layout: 'arc', palette: 0, focusedPanel: 0, interactiveMode: 'signal', panels: defaultArcPanels(),
   host: { active: false, mode: 'desktop', head: { p: [0, 1.6, 0], q: [0, 0, 0, 1] }, hands: [{ active: false }, { active: false }] },
   lastSignedState: null,
 };
@@ -217,6 +218,8 @@ server.on('upgrade', (req, socket) => {
         if (verified.head) roomState.host.head = verified.head;
         if (verified.hands) roomState.host.hands = verified.hands;
         if (verified.panels) roomState.panels = verified.panels;
+        if (verified.sceneIdx !== undefined) roomState.sceneIdx = verified.sceneIdx;
+        if (verified.sceneState) roomState.sceneState = verified.sceneState;
         if (verified.layout !== undefined) roomState.layout = verified.layout;
         if (verified.palette !== undefined) roomState.palette = verified.palette;
         if (verified.focusedPanel !== undefined) roomState.focusedPanel = verified.focusedPanel;
@@ -231,7 +234,7 @@ server.on('upgrade', (req, socket) => {
     }
 
     // Unsigned student messages (never allow clear_pings or host_state here)
-    if (msg.type === 'student_ping' || msg.type === 'student_panel') {
+    if (msg.type === 'student_ping' || msg.type === 'student_panel' || msg.type === 'student_interact') {
       if (msg.type === 'student_panel' && roomState.interactiveMode === 'interactive') {
         const pl = roomState.panels[msg.panelId];
         if (pl && pl.grab < 0) {
