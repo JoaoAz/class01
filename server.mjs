@@ -13,7 +13,7 @@ const STATIC_DIR = __dirname;
 const CERT_DIR = path.join(__dirname, 'certs');
 const HTTPS_PORT = Number(process.env.PORT || 8443);
 const HTTP_PORT = Number(process.env.HTTP_PORT || 8080);
-const BLOCKED = new Set(['server.mjs', '.gitignore', 'iniciar webxr stage.cmd']);
+const BLOCKED = new Set(['server.mjs', '.gitignore', 'iniciar webxr stage.cmd', 'product.md', 'design.md']);
 const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
 
 function getLanIps() {
@@ -135,7 +135,7 @@ const presenceJson = () => {
   return JSON.stringify({ type: 'presence', hosts, viewers, hostActive: Boolean(activeHostId), hostMode: roomState.host.mode });
 };
 
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.jpg': 'image/jpeg', '.png': 'image/png', '.svg': 'image/svg+xml' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.jpg': 'image/jpeg', '.png': 'image/png', '.svg': 'image/svg+xml', '.mp4': 'video/mp4', '.woff2': 'font/woff2' };
 const lanIps = getLanIps();
 const primaryIp = lanIps[0];
 
@@ -148,7 +148,7 @@ const server = https.createServer(ensureCert(lanIps), (req, res) => {
     return;
   }
   const rel = (pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, ''));
-  if (rel.startsWith('certs') || rel.startsWith('.git') || rel.startsWith('scripts') || BLOCKED.has(rel.toLowerCase())) {
+  if (rel.startsWith('certs') || rel.startsWith('.git') || rel.startsWith('.agent') || rel.startsWith('scripts') || BLOCKED.has(rel.toLowerCase())) {
     res.writeHead(403); res.end('Forbidden'); return;
   }
   const fp = path.join(STATIC_DIR, rel);
