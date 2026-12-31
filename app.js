@@ -8,13 +8,39 @@ import {
   createSpatialBeacon,
 } from './panelFactory.js';
 import { LiveSyncClient } from './syncTransport.js';
+import {
+  unlockHostWithPasscode,
+  restoreCachedHostKey,
+  clearCachedHostKey,
+} from './hostAuth.js';
 
 // ---------------------------------------------------------------------------
-// 1. Role, Room, Permissions & DOM Elements
+// 1. Role, Room, Permissions & DOM Elements (Safe Viewer-by-Default)
 // ---------------------------------------------------------------------------
 const params = new URLSearchParams(window.location.search);
-let role = params.get('role') === 'host' ? 'host' : 'viewer';
+const wantsHostOnLoad = params.get('role') === 'host';
 const roomCode = (params.get('room') || 'class01').replace(/[^a-zA-Z0-9_-]/g, '') || 'class01';
+
+// Extract optional #auth=<passcode> bookmark fragment and strip it immediately from URL bar
+let hashAuthPasscode = '';
+if (window.location.hash && window.location.hash.length > 1) {
+  const hashParams = new URLSearchParams(window.location.hash.slice(1));
+  hashAuthPasscode = (hashParams.get('auth') || '').trim();
+  if (hashAuthPasscode) {
+    hashParams.delete('auth');
+    const cleanUrl = new URL(window.location.href);
+    cleanUrl.hash = hashParams.toString() ? `#${hashParams.toString()}` : '';
+    window.history.replaceState({}, '', cleanUrl);
+  }
+}
+
+// Always boot safely as viewer until cryptographic Host key is verified
+let role = 'viewer';
+let hostPrivateKey = null;
+let cachedLocalInfo = null;
+let hostUrlRevealed = false;
+let currentViewerUrl = '';
+let currentHostUrl = '';
 
 let viewerCamMode = 'director';      // 'director' | 'orbit' | 'pov'
 let currentLayout = 'arc';           // 'arc' | 'corridor' | 'ring'
@@ -48,6 +74,20 @@ const btnLayout = document.getElementById('btnLayout');
 const btnPalette = document.getElementById('btnPalette');
 const btnReset = document.getElementById('btnReset');
 const urlDrawer = document.getElementById('urlDrawer');
+const hostPrivateSection = document.getElementById('hostPrivateSection');
+const hostUrlText = document.getElementById('hostUrlText');
+const viewerUrlText = document.getElementById('viewerUrlText');
+const btnRevealHostUrl = document.getElementById('btnRevealHostUrl');
+const btnCopyHostUrl = document.getElementById('btnCopyHostUrl');
+const btnCopyViewerUrl = document.getElementById('btnCopyViewerUrl');
+const btnSignOutHost = document.getElementById('btnSignOutHost');
+const hostAuthModal = document.getElementById('hostAuthModal');
+const hostAuthForm = document.getElementById('hostAuthForm');
+const hostPasscodeInput = document.getElementById('hostPasscodeInput');
+const hostRememberCheck = document.getElementById('hostRememberCheck');
+const hostAuthError = document.getElementById('hostAuthError');
+const btnCancelHostAuth = document.getElementById('btnCancelHostAuth');
+const btnSubmitHostAuth = document.getElementById('btnSubmitHostAuth');
 const toastEl = document.getElementById('toast');
 
 let toastTimer = null;
@@ -911,8 +951,35 @@ canvas.addEventListener('wheel', (e) => {
 }, { passive: false });
 
 window.addEventListener('keydown', (e) => {
-  if (document.activeElement === customNoteInput) return; // Never hijack typing inside custom note box!
   const k = e.key.toLowerCase();
+
+  // Hidden instructor shortcut (Ctrl+Shift+H) to open Host auth or return from Student Preview
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && k === 'h') {
+    e.preventDefault();
+    if (role === 'host') return;
+    if (hostPrivateKey) {
+      setRole('host');
+      showToast('Host control restored');
+    } else {
+      restoreCachedHostKey().then((cached) => {
+        if (cached) {
+          hostPrivateKey = cached;
+          sync.setHostAuth(cached);
+          setRole('host');
+          showToast('Host authorized (saved device)');
+        } else {
+          openHostAuthModal();
+        }
+      });
+    }
+    return;
+  }
+
+  if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+  if (!hostAuthModal.classList.contains('hidden')) {
+    if (k === 'escape') closeHostAuthModal(true);
+    return;
+  }
   if (k === 'h') {
     document.body.classList.toggle('hud-hidden');
     return;
@@ -1251,18 +1318,45 @@ btnVR.addEventListener('click', () => startXR('immersive-vr'));
 // ---------------------------------------------------------------------------
 // 11. UI Wiring
 // ---------------------------------------------------------------------------
-function setViewerCamera(mode) {
+function setViewerCamera(mode, silent = false) {
   viewerCamMode = mode;
   document.getElementById('btnCamDirector').classList.toggle('active', mode === 'director');
   document.getElementById('btnCamOrbit').classList.toggle('active', mode === 'orbit');
   document.getElementById('btnCamPov').classList.toggle('active', mode === 'pov');
   controls.enabled = (role === 'viewer' && mode === 'orbit' && studentGrabId < 0);
   if (mode === 'orbit') controls.target.set(0, 1.50, -1.45);
-  showToast(`Camera: ${mode.toUpperCase()}`);
+  if (!silent) showToast(`Camera: ${mode.toUpperCase()}`);
 }
 
-function setRole(nextRole) {
-  role = nextRole;
+function stripHostQueryParam() {
+  const u = new URL(window.location.href);
+  if (u.searchParams.has('role')) {
+    u.searchParams.delete('role');
+    window.history.replaceState({}, '', u);
+  }
+}
+
+function openHostAuthModal(errorMsg = '') {
+  hostAuthError.textContent = errorMsg;
+  hostPasscodeInput.value = '';
+  hostAuthModal.classList.remove('hidden');
+  setTimeout(() => hostPasscodeInput.focus(), 40);
+}
+
+function closeHostAuthModal(stripUrl = true) {
+  hostAuthModal.classList.add('hidden');
+  hostAuthError.textContent = '';
+  hostPasscodeInput.value = '';
+  if (stripUrl && role !== 'host') stripHostQueryParam();
+}
+
+function setRole(nextRole, silent = false) {
+  // Hard cryptographic gate: impossible to activate Host without verified ECDSA key
+  if (nextRole === 'host' && !hostPrivateKey) {
+    openHostAuthModal();
+    return;
+  }
+  role = nextRole === 'host' ? 'host' : 'viewer';
   const u = new URL(window.location.href);
   if (role === 'host') u.searchParams.set('role', 'host');
   else u.searchParams.delete('role');
@@ -1278,9 +1372,11 @@ function setRole(nextRole) {
     checkXRSupport();
     broadcastHost(true);
   } else {
-    setViewerCamera(viewerCamMode);
+    hostUrlRevealed = false;
+    setViewerCamera(viewerCamMode, silent);
     remoteAvatar.visible = hostOnline;
   }
+  populateShareUrls(cachedLocalInfo);
   updateHudState();
 }
 
@@ -1329,29 +1425,107 @@ btnLayout.addEventListener('click', () => {
 });
 btnPalette.addEventListener('click', () => triggerConsoleAction('palette'));
 btnReset.addEventListener('click', () => triggerConsoleAction('reset'));
-document.getElementById('btnSwitchViewer').addEventListener('click', () => setRole('viewer'));
-document.getElementById('btnSwitchHost').addEventListener('click', () => setRole('host'));
+document.getElementById('btnSwitchViewer').addEventListener('click', () => {
+  setRole('viewer', true);
+  showToast('Student Preview · Press Ctrl+Shift+H to return to Host');
+});
 document.getElementById('btnCamDirector').addEventListener('click', () => setViewerCamera('director'));
 document.getElementById('btnCamOrbit').addEventListener('click', () => setViewerCamera('orbit'));
 document.getElementById('btnCamPov').addEventListener('click', () => setViewerCamera('pov'));
 document.getElementById('btnHideHud').addEventListener('click', () => document.body.classList.toggle('hud-hidden'));
 
-const toggleDrawer = () => urlDrawer.classList.toggle('hidden');
+const toggleDrawer = () => {
+  populateShareUrls(cachedLocalInfo);
+  urlDrawer.classList.toggle('hidden');
+};
 document.getElementById('btnShare').addEventListener('click', toggleDrawer);
 document.getElementById('btnShareV').addEventListener('click', toggleDrawer);
-document.getElementById('btnCloseDrawer').addEventListener('click', () => urlDrawer.classList.add('hidden'));
+document.getElementById('btnCloseDrawer').addEventListener('click', () => {
+  hostUrlRevealed = false;
+  urlDrawer.classList.add('hidden');
+});
 
-function populateShareUrls(localInfo) {
-  document.getElementById('roomCodeLabel').textContent = roomCode;
-  if (localInfo && localInfo.hostUrl) {
-    document.getElementById('hostUrlText').textContent = localInfo.hostUrl;
-    document.getElementById('viewerUrlText').textContent = localInfo.viewerUrl;
+async function copyText(str, label) {
+  try {
+    await navigator.clipboard.writeText(str);
+    showToast(`${label} copied`);
+  } catch {
+    showToast(`Copy failed — select link manually`);
+  }
+}
+
+btnCopyViewerUrl.addEventListener('click', () => {
+  if (currentViewerUrl) copyText(currentViewerUrl, 'Student link');
+});
+btnCopyHostUrl.addEventListener('click', () => {
+  if (role === 'host' && hostPrivateKey && currentHostUrl) copyText(currentHostUrl, 'Private Host link');
+});
+btnRevealHostUrl.addEventListener('click', () => {
+  if (role !== 'host' || !hostPrivateKey) return;
+  hostUrlRevealed = !hostUrlRevealed;
+  hostUrlText.textContent = hostUrlRevealed ? currentHostUrl : '••••••••••••••••••••••••••••••••';
+  btnRevealHostUrl.textContent = hostUrlRevealed ? 'Hide' : 'Reveal';
+});
+btnSignOutHost.addEventListener('click', () => {
+  clearCachedHostKey();
+  hostPrivateKey = null;
+  sync.setHostAuth(null);
+  hostUrlRevealed = false;
+  urlDrawer.classList.add('hidden');
+  setRole('viewer', true);
+  showToast('Host locked & forgotten on this device');
+});
+
+btnCancelHostAuth.addEventListener('click', () => closeHostAuthModal(true));
+hostAuthForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const code = hostPasscodeInput.value.trim();
+  if (!code) {
+    hostAuthError.textContent = 'Please enter the Host passcode.';
     return;
   }
-  const base = `${window.location.origin}${window.location.pathname}`;
+  btnSubmitHostAuth.disabled = true;
+  btnSubmitHostAuth.textContent = 'Verifying…';
+  hostAuthError.textContent = '';
+  try {
+    const privKey = await unlockHostWithPasscode(code, hostRememberCheck.checked);
+    hostPrivateKey = privKey;
+    sync.setHostAuth(privKey);
+    closeHostAuthModal(false);
+    setRole('host');
+    showToast('Host authorized · ECDSA P-256 verified');
+  } catch {
+    hostAuthError.textContent = 'Invalid host passcode. Access denied.';
+    hostPasscodeInput.select();
+  } finally {
+    btnSubmitHostAuth.disabled = false;
+    btnSubmitHostAuth.textContent = 'Unlock Host';
+  }
+});
+
+function populateShareUrls(localInfo) {
+  cachedLocalInfo = localInfo;
+  document.getElementById('roomCodeLabel').textContent = roomCode;
+  const base = (localInfo && localInfo.viewerUrl)
+    ? localInfo.viewerUrl
+    : `${window.location.origin}${window.location.pathname}`;
   const roomQ = roomCode === 'class01' ? '' : `room=${roomCode}`;
-  document.getElementById('hostUrlText').textContent = roomQ ? `${base}?role=host&${roomQ}` : `${base}?role=host`;
-  document.getElementById('viewerUrlText').textContent = roomQ ? `${base}?${roomQ}` : base;
+  currentViewerUrl = roomQ ? `${base}${base.includes('?') ? '&' : '?'}${roomQ}` : base;
+  viewerUrlText.textContent = currentViewerUrl;
+
+  // NEVER populate or display the Host URL for Viewers!
+  if (role === 'host' && hostPrivateKey) {
+    currentHostUrl = roomQ
+      ? `${base}${base.includes('?') ? '&' : '?'}role=host&${roomQ}`
+      : `${base}${base.includes('?') ? '&' : '?'}role=host`;
+    hostPrivateSection.style.display = 'block';
+    hostUrlText.textContent = hostUrlRevealed ? currentHostUrl : '••••••••••••••••••••••••••••••••';
+    btnRevealHostUrl.textContent = hostUrlRevealed ? 'Hide' : 'Reveal';
+  } else {
+    currentHostUrl = '';
+    hostPrivateSection.style.display = 'none';
+    hostUrlText.textContent = '';
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1651,7 +1825,36 @@ window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
-// Boot
+// Boot safely in Viewer mode first, then check cryptographic Host authorization if requested
 applyInteractiveMode('signal', true);
-setRole(role);
+setRole('viewer', true);
 sync.start().then((localInfo) => populateShareUrls(localInfo));
+
+(async function bootHostAuth() {
+  if (hashAuthPasscode) {
+    try {
+      const privKey = await unlockHostWithPasscode(hashAuthPasscode, true);
+      hashAuthPasscode = '';
+      hostPrivateKey = privKey;
+      sync.setHostAuth(privKey);
+      setRole('host');
+      showToast('Host authorized on this device');
+      return;
+    } catch {
+      hashAuthPasscode = '';
+      openHostAuthModal('Invalid host passcode in link.');
+      return;
+    }
+  }
+  if (wantsHostOnLoad) {
+    const cached = await restoreCachedHostKey();
+    if (cached) {
+      hostPrivateKey = cached;
+      sync.setHostAuth(cached);
+      setRole('host');
+      showToast('Host authorized (saved device)');
+    } else {
+      openHostAuthModal();
+    }
+  }
+})();

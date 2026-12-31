@@ -1,7 +1,10 @@
-// Zero-dependency dual-mode bidirectional live sync transport:
+// Zero-dependency dual-mode bidirectional live sync transport with ECDSA P-256 Host Auth:
 // 1. Local HTTPS server mode (localhost:8443 / LAN:8443) -> wss://<host>/ws
 // 2. Public static hosting mode (GitHub Pages / Vercel) -> MQTT 3.1.1 over WSS
-//    with automatic failover (EMQX -> HiveMQ) and bidirectional Student -> Host channel.
+//    with automatic failover (EMQX -> HiveMQ) and cryptographic verification of every
+//    Host state, snapshot, presence, and control command.
+
+import { signHostMessage, verifyHostEnvelope } from './hostAuth.js';
 
 const BROKERS = [
   'wss://broker.emqx.io:8084/mqtt',
@@ -108,6 +111,7 @@ function parseMqttPackets(buf, onPublish, onConnack) {
 }
 
 const STUDENT_COLORS = ['#3DE09A', '#FF8A5B', '#B983FF', '#5CE1E6', '#FFD166', '#FF6B9D'];
+const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
 
 export class LiveSyncClient {
   constructor({
@@ -123,7 +127,12 @@ export class LiveSyncClient {
     onClearPings,
   }) {
     this.room = room.replace(/[^a-zA-Z0-9_-]/g, '') || 'class01';
-    this.role = role;
+    // Always start as viewer until cryptographic Host key is provided
+    this.role = 'viewer';
+    this.hostSigningKey = null;
+    this.hostSeq = 0;
+    this.lastVerifiedSeq = new Map();
+
     this.clientId = `mbk_${Math.random().toString(36).slice(2, 8)}`;
     this.shortTag = `S-${this.clientId.slice(-3).toUpperCase()}`;
     this.color = STUDENT_COLORS[Math.floor(Math.random() * STUDENT_COLORS.length)];
@@ -147,6 +156,13 @@ export class LiveSyncClient {
     this.lastRetainTime = 0;
     this.rxBuf = new Uint8Array(0);
     this.topicPrefix = `joaoaz/class01/${this.room}`;
+  }
+
+  setHostAuth(privateKey) {
+    this.hostSigningKey = privateKey || null;
+    if (!this.hostSigningKey && this.role === 'host') {
+      this.setRole('viewer');
+    }
   }
 
   async start() {
@@ -174,29 +190,56 @@ export class LiveSyncClient {
     return null;
   }
 
-  setRole(nextRole) {
-    this.role = nextRole;
+  async setRole(nextRole) {
+    // Cryptographic gate: never allow 'host' role without verified ECDSA signing key
+    const safeRole = (nextRole === 'host' && this.hostSigningKey) ? 'host' : 'viewer';
+    this.role = safeRole;
     if (!this.connected) return;
     if (this.transport === 'local') {
-      this.ws?.send(JSON.stringify({ type: 'role', role: nextRole }));
+      if (safeRole === 'host') {
+        const envelope = await signHostMessage(this.hostSigningKey, {
+          type: 'host_auth',
+          room: this.room,
+          sender: this.clientId,
+          seq: ++this.hostSeq,
+          ts: Date.now(),
+        });
+        this.ws?.send(JSON.stringify({ type: 'host_signed', envelope }));
+      } else {
+        this.ws?.send(JSON.stringify({ type: 'role', role: 'viewer' }));
+      }
     } else {
-      this._publishPresence();
+      await this._publishPresence();
     }
   }
 
-  sendHostState(payload, forceRetain = false) {
-    if (!this.connected || this.role !== 'host') return;
+  async sendHostState(payload, forceRetain = false) {
+    if (!this.connected || this.role !== 'host' || !this.hostSigningKey) return;
+    const seq = ++this.hostSeq;
+    const ts = Date.now();
+    const stateObj = {
+      ...payload,
+      type: 'state',
+      room: this.room,
+      sender: this.clientId,
+      seq,
+      ts,
+    };
+    const envelope = await signHostMessage(this.hostSigningKey, stateObj);
+
     if (this.transport === 'local') {
-      this.ws?.send(JSON.stringify({ type: 'host_state', ...payload }));
+      this.ws?.send(JSON.stringify({ type: 'host_signed', envelope }));
       return;
     }
-    const raw = JSON.stringify({ ...payload, sender: this.clientId, ts: Date.now() });
-    this._mqttPub(`${this.topicPrefix}/state`, raw, false);
+
+    this._mqttPub(`${this.topicPrefix}/state`, envelope, false);
 
     const now = performance.now();
     if (forceRetain || now - this.lastRetainTime > 1500) {
       this.lastRetainTime = now;
-      const snap = JSON.stringify({
+      const snapObj = {
+        type: 'snapshot',
+        room: this.room,
         layout: payload.layout,
         palette: payload.palette,
         focusedPanel: payload.focusedPanel,
@@ -204,17 +247,28 @@ export class LiveSyncClient {
         panels: payload.panels,
         host: { active: true, mode: payload.mode, head: payload.head, hands: payload.hands },
         sender: this.clientId,
-        ts: Date.now(),
-      });
-      this._mqttPub(`${this.topicPrefix}/snapshot`, snap, true);
+        seq,
+        ts,
+      };
+      const snapEnv = await signHostMessage(this.hostSigningKey, snapObj);
+      this._mqttPub(`${this.topicPrefix}/snapshot`, snapEnv, true);
     }
   }
 
-  sendClearPings() {
-    if (!this.connected || this.role !== 'host') return;
-    const msg = JSON.stringify({ type: 'clear_pings', sender: this.clientId, ts: Date.now() });
-    if (this.transport === 'local') this.ws?.send(msg);
-    else this._mqttPub(`${this.topicPrefix}/student`, msg, false);
+  async sendClearPings() {
+    if (!this.connected || this.role !== 'host' || !this.hostSigningKey) return;
+    const envelope = await signHostMessage(this.hostSigningKey, {
+      type: 'clear_pings',
+      room: this.room,
+      sender: this.clientId,
+      seq: ++this.hostSeq,
+      ts: Date.now(),
+    });
+    if (this.transport === 'local') {
+      this.ws?.send(JSON.stringify({ type: 'host_signed', envelope }));
+    } else {
+      this._mqttPub(`${this.topicPrefix}/host_cmd`, envelope, false);
+    }
   }
 
   // Bidirectional Student -> Host (+ other viewers)
@@ -246,28 +300,65 @@ export class LiveSyncClient {
     else this._mqttPub(`${this.topicPrefix}/student`, msg, false);
   }
 
+  _acceptFreshHostSeq(msg, requireFreshTs = true) {
+    if (!msg || msg.room !== this.room) return false;
+    if (msg.sender === this.clientId) return false;
+    if (requireFreshTs && typeof msg.ts === 'number') {
+      if (Math.abs(Date.now() - msg.ts) > MAX_CLOCK_SKEW_MS) return false;
+    }
+    if (typeof msg.seq === 'number' && msg.sender) {
+      const prev = this.lastVerifiedSeq.get(msg.sender) || 0;
+      if (msg.seq <= prev) return false;
+      this.lastVerifiedSeq.set(msg.sender, msg.seq);
+    }
+    return true;
+  }
+
   // ---------------- LOCAL WSS MODE ----------------
   _connectLocal() {
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const url = `${proto}//${window.location.host}/ws?role=${this.role}`;
+    // Never pass ?role=host in WS URL — Host elevation happens strictly via ECDSA envelope
+    const url = `${proto}//${window.location.host}/ws`;
     const ws = new WebSocket(url);
     this.ws = ws;
 
-    ws.onopen = () => {
+    ws.onopen = async () => {
       this.connected = true;
       this.onStatus({ connected: true, label: 'Local LAN WSS', transport: 'local' });
+      if (this.role === 'host' && this.hostSigningKey) {
+        await this.setRole('host');
+      }
     };
 
-    ws.onmessage = (ev) => {
+    ws.onmessage = async (ev) => {
       let msg;
       try { msg = JSON.parse(ev.data); } catch { return; }
-      if (msg.type === 'snapshot' && msg.state) this.onSnapshot(msg.state);
-      else if (msg.type === 'sync') this.onSync(msg);
-      else if (msg.type === 'presence') this.onPresence(msg);
-      else if (msg.type === 'host_offline') this.onHostOffline();
-      else if (msg.type === 'student_ping') this.onStudentPing(msg);
-      else if (msg.type === 'student_panel') this.onStudentPanel(msg);
-      else if (msg.type === 'clear_pings') this.onClearPings();
+      if (msg.type === 'snapshot_default' && msg.state) {
+        this.onSnapshot(msg.state);
+      } else if (msg.type === 'snapshot_signed' && msg.envelope) {
+        const verified = await verifyHostEnvelope(msg.envelope);
+        if (verified && verified.room === this.room && verified.sender !== this.clientId) {
+          this.onSnapshot(verified);
+        }
+      } else if (msg.type === 'sync_signed' && msg.envelope) {
+        const verified = await verifyHostEnvelope(msg.envelope);
+        if (verified && verified.type === 'state' && this._acceptFreshHostSeq(verified, true)) {
+          this.onSync(verified);
+        }
+      } else if (msg.type === 'clear_pings_signed' && msg.envelope) {
+        const verified = await verifyHostEnvelope(msg.envelope);
+        if (verified && verified.type === 'clear_pings' && this._acceptFreshHostSeq(verified, true)) {
+          this.onClearPings();
+        }
+      } else if (msg.type === 'presence') {
+        this.onPresence(msg);
+      } else if (msg.type === 'host_offline') {
+        this.onHostOffline();
+      } else if (msg.type === 'student_ping') {
+        this.onStudentPing(msg);
+      } else if (msg.type === 'student_panel') {
+        this.onStudentPanel(msg);
+      }
     };
 
     ws.onclose = () => {
@@ -304,7 +395,7 @@ export class LiveSyncClient {
       this.rxBuf = concatBytes([this.rxBuf, chunk]);
       this.rxBuf = parseMqttPackets(
         this.rxBuf,
-        (topic, payload) => this._handleMqttMessage(topic, payload),
+        (topic, payload) => { this._handleMqttMessage(topic, payload); },
         (code) => {
           if (code === 0) {
             this.connected = true;
@@ -343,11 +434,24 @@ export class LiveSyncClient {
     this.ws.send(mqttPublishPacket(topic, str, retain));
   }
 
-  _publishPresence(mode = 'desktop') {
+  async _publishPresence(mode = 'desktop') {
     this._lastMode = mode || this._lastMode || 'desktop';
-    const raw = JSON.stringify({ id: this.clientId, role: this.role, mode: this._lastMode, ts: Date.now() });
-    this._mqttPub(`${this.topicPrefix}/presence/${this.clientId}`, raw, false);
-    this.peers.set(this.clientId, { role: this.role, mode: this._lastMode, lastSeen: Date.now() });
+    if (this.role === 'host' && this.hostSigningKey) {
+      const envelope = await signHostMessage(this.hostSigningKey, {
+        type: 'presence',
+        room: this.room,
+        id: this.clientId,
+        role: 'host',
+        mode: this._lastMode,
+        ts: Date.now(),
+      });
+      this._mqttPub(`${this.topicPrefix}/presence/${this.clientId}`, envelope, false);
+      this.peers.set(this.clientId, { role: 'host', mode: this._lastMode, lastSeen: Date.now() });
+    } else {
+      const raw = JSON.stringify({ id: this.clientId, role: 'viewer', ts: Date.now() });
+      this._mqttPub(`${this.topicPrefix}/presence/${this.clientId}`, raw, false);
+      this.peers.set(this.clientId, { role: 'viewer', mode: 'desktop', lastSeen: Date.now() });
+    }
     this._emitPresence();
   }
 
@@ -379,24 +483,57 @@ export class LiveSyncClient {
     this.onPresence({ hosts, viewers, hostActive: hosts > 0, hostMode });
   }
 
-  _handleMqttMessage(topic, payload) {
-    let msg;
-    try { msg = JSON.parse(payload); } catch { return; }
-    if (msg.sender === this.clientId) return;
-
+  async _handleMqttMessage(topic, payload) {
     if (topic === `${this.topicPrefix}/state`) {
+      const msg = await verifyHostEnvelope(payload);
+      if (!msg || msg.type !== 'state' || !this._acceptFreshHostSeq(msg, true)) return;
       this.peers.set(msg.sender || 'host', { role: 'host', mode: msg.mode || 'desktop', lastSeen: Date.now() });
       this._emitPresence();
       this.onSync(msg);
-    } else if (topic === `${this.topicPrefix}/snapshot`) {
+      return;
+    }
+
+    if (topic === `${this.topicPrefix}/snapshot`) {
+      const msg = await verifyHostEnvelope(payload);
+      if (!msg || msg.type !== 'snapshot' || msg.room !== this.room || msg.sender === this.clientId) return;
       if (this.role === 'viewer') this.onSnapshot(msg);
-    } else if (topic === `${this.topicPrefix}/student`) {
+      return;
+    }
+
+    if (topic === `${this.topicPrefix}/host_cmd`) {
+      const msg = await verifyHostEnvelope(payload);
+      if (!msg || !this._acceptFreshHostSeq(msg, true)) return;
+      if (msg.type === 'clear_pings') this.onClearPings();
+      return;
+    }
+
+    if (topic === `${this.topicPrefix}/student`) {
+      let msg;
+      try { msg = JSON.parse(payload); } catch { return; }
+      if (msg.sender === this.clientId) return;
+      // Unsigned student channel NEVER accepts clear_pings or Host commands
       if (msg.type === 'student_ping') this.onStudentPing(msg);
       else if (msg.type === 'student_panel') this.onStudentPanel(msg);
-      else if (msg.type === 'clear_pings') this.onClearPings();
-    } else if (topic.startsWith(`${this.topicPrefix}/presence/`)) {
-      if (msg.id) {
-        this.peers.set(msg.id, { role: msg.role || 'viewer', mode: msg.mode || 'desktop', lastSeen: Date.now() });
+      return;
+    }
+
+    if (topic.startsWith(`${this.topicPrefix}/presence/`)) {
+      let parsed;
+      try { parsed = JSON.parse(payload); } catch { return; }
+      // Cryptographically signed Host presence?
+      if (typeof parsed.p === 'string' && typeof parsed.s === 'string') {
+        const msg = await verifyHostEnvelope(parsed);
+        if (!msg || msg.type !== 'presence' || msg.room !== this.room || msg.role !== 'host') return;
+        if (typeof msg.ts === 'number' && Math.abs(Date.now() - msg.ts) > MAX_CLOCK_SKEW_MS) return;
+        if (msg.id && msg.id !== this.clientId) {
+          this.peers.set(msg.id, { role: 'host', mode: msg.mode || 'desktop', lastSeen: Date.now() });
+          this._emitPresence();
+        }
+        return;
+      }
+      // Unsigned presence is ALWAYS forced to viewer (never allowed to claim Host)
+      if (parsed.id && parsed.id !== this.clientId) {
+        this.peers.set(parsed.id, { role: 'viewer', mode: 'desktop', lastSeen: Date.now() });
         this._emitPresence();
       }
     }
