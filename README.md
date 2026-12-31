@@ -1,24 +1,23 @@
 # Making Before Knowing — WebXR Live Stage (`class01`)
 
-Real-time **bidirectional Quest 3 ↔ Desktop Browser** spatial presentation prototype for the Avans / St. Joost Masterclass (*Visual Arts and Post-Contemporary Practice*), featuring **4 distinct spatial acts** designed for **13-inch desktop legibility** and **live 3D artefact interaction**.
+Real-time **bidirectional Quest 3 ↔ Desktop Browser** WebXR presentation for the Avans / St. Joost Masterclass (*Visual Arts and Post-Contemporary Practice*), designed for **13-inch desktop legibility** and featuring real artwork videos framed by authentic 3D sculptural elements.
 
 ## Live Student Stage (GitHub Pages / Static HTTPS)
 
 - **Student / Viewer URL:** `https://joaoaz.github.io/class01/`
 - **Optional custom room:** append `?room=avans02`.
 
-## Four Spatial Acts (Variable Form Potentiating Content)
+## Opening Dramaturgy (4 Acts)
 
-1. **`01 · STAGE` — Monolith Poster Stage:** High-contrast full-bleed artwork posters with automatic 13" Hero Framing and sharp 2D HTML exhibition captions. Supports Quest 3 1-hand/2-hand manipulation, student beacons, and student Co-Edit.
-2. **`02 · OPACITY` — *Fora de Eixo* Live (Elastic Membranes & Causal Opacity):** Dual translucent cellular skins surrounding a breathing crimson-bordeaux core. Switch live between **Fixed Reactive**, **Structured Opacity**, and **Non-Contingent** regimes while Quest 3 hands and student pings/drags ripple through the membranes.
-3. **`03 · SWARM` — *Swarm* Live (Metaphors of Movement):** 260 kinetic shards steered by poetic metaphors (**Drift**, **Tension**, **Hesitation**). Quest 3 hands act as gravitational fields and every Student 3D beacon becomes a physical attractor inside the swarm.
-4. **`04 · SUBTRACT` — Sculpting by Subtraction (Refusing Statistical Gravity):** Strip away 4 intentionally loud AI-cliché layers live (via Quest 3 hand/trigger, Host button, or Student Co-Edit) to reveal the quiet architectural monolith underneath.
+1. **`00 · OPEN` — Threshold:** Serene waiting stage with the *Fora de Eixo* glass disc, backlit silver eclipse, and parked machined robotic arms reacting subtly to presence.
+2. **`01 · WHO I AM` — Artist, Educator & Researcher:** 3 Hero-framed video monoliths (*Swarm*, *Sarāb*, *Fora de Eixo*) flanked by living 3D artwork decorations (orbiting *Swarm* darts & *Sarāb* mirage rings).
+3. **`02 · OBJECTIVES` — Session Goals & Live Class Thermometer:** 3 monumental pillars (`01 · SITUATE`, `02 · DIRECT`, `03 · TRANSFER`) backed by *Fora de Eixo* parallax light lines; students click any pillar to drop a 3D beacon and move its live class-interest bar.
+4. **`03 · FORA DE EIXO` — The Work:** Monumental 16:9 live HD video (*Assembly & Eclipse* / *Vault & Membranes*) physically gripped by articulated *Fora de Eixo* robotic arms (`stage.cpp` palette) and flanking translucent cellular wings, with Host-synchronized playback and optional local audio.
 
 ## Host Authorization & Security
 
 - Students never see the Host URL and cannot promote themselves to Host.
-- Host control is cryptographically gated via **ECDSA P-256** (`hostAuth.js`, PBKDF2-SHA256 + AES-256-GCM encrypted key blob; zero plaintext passcode in repo).
-- Every Host state frame, snapshot, presence update, and `CLEAR` command is signed and verified end-to-end.
+- Host control is gated by **ECDSA P-256 cryptographic authorization** (`hostAuth.js`, PBKDF2-SHA256 + AES-256-GCM encrypted key blob; zero plaintext secret in repo).
 - Rotate the instructor passcode locally anytime:
   ```bash
   node scripts/set-host-passcode.mjs "your-new-passcode"

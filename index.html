@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
   <title>Making Before Knowing — WebXR Live Stage</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='%23070a0f'/><circle cx='16' cy='16' r='10' fill='none' stroke='%235ec4f0' stroke-width='2.5'/></svg>" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='%23070a0f'/><circle cx='16' cy='16' r='10' fill='none' stroke='%23e2d4b7' stroke-width='2.5'/></svg>" />
   <script type="importmap">
     {
       "imports": {
@@ -16,7 +16,7 @@
     :root {
       --bg: #070a0f;
       --glass: rgba(10, 14, 21, 0.84);
-      --glass-strong: rgba(9, 13, 20, 0.94);
+      --glass-strong: rgba(9, 13, 20, 0.95);
       --border: rgba(94, 196, 240, 0.30);
       --border-soft: rgba(185, 205, 228, 0.16);
       --ink: #f5f7fa;
@@ -35,7 +35,7 @@
     }
     #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
 
-    /* Compact 13-inch friendly HUD frame (maximizes open 3D stage area) */
+    /* Compact 13-inch friendly HUD (maximizes open 3D stage area) */
     .hud {
       position: fixed; inset: 0; pointer-events: none; z-index: 10;
       display: flex; flex-direction: column; justify-content: space-between;
@@ -60,7 +60,7 @@
     .dot.host { background: var(--cyan); box-shadow: 0 0 9px var(--cyan); }
     .dot.warn { background: var(--champ); }
     .role-badge { color: var(--cyan); font-weight: 700; }
-    .role-badge.viewer { color: var(--ok); }
+    .role-badge.viewer { color: var(--champ); }
 
     button {
       font-family: 'JetBrains Mono', Consolas, monospace; font-size: 10.5px; font-weight: 600;
@@ -71,9 +71,10 @@
     }
     button:hover { border-color: var(--cyan); color: var(--cyan); }
     button.active { background: rgba(94, 196, 240, 0.20); border-color: var(--cyan); color: var(--cyan); }
-    button.scene-active { background: rgba(226, 212, 183, 0.20); border-color: var(--champ); color: var(--champ); }
+    button.scene-active { background: rgba(226, 212, 183, 0.22); border-color: var(--champ); color: var(--champ); }
     button.mode-coedit { background: rgba(61, 224, 154, 0.18); border-color: var(--ok); color: var(--ok); }
     button.mode-signal { background: rgba(94, 196, 240, 0.15); border-color: var(--cyan); color: var(--cyan); }
+    button.sound-on { background: rgba(226, 212, 183, 0.20); border-color: var(--champ); color: var(--champ); }
     button.xr-primary {
       background: var(--cyan); color: #04131e; border-color: var(--cyan);
       padding: 7px 12px; box-shadow: 0 0 18px rgba(94, 196, 240, 0.30);
@@ -88,11 +89,11 @@
 
     /* 13-inch Exhibition Editorial Caption (always crisp HTML vector typography!) */
     .editorial-card {
-      background: rgba(8, 12, 19, 0.86); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+      background: rgba(8, 12, 19, 0.88); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
       border: 1px solid var(--border-soft); border-left: 3px solid var(--champ);
       border-radius: 7px; padding: 11px 16px 12px;
-      max-width: min(620px, 56vw); pointer-events: auto;
-      box-shadow: 0 12px 34px rgba(0, 0, 0, 0.48);
+      max-width: min(635px, 56vw); pointer-events: auto;
+      box-shadow: 0 12px 34px rgba(0, 0, 0, 0.52);
     }
     .editorial-top {
       display: flex; align-items: center; justify-content: space-between; gap: 10px;
@@ -126,7 +127,7 @@
       background: var(--glass); backdrop-filter: blur(12px);
       border: 1px solid var(--border-soft); border-radius: 7px;
       padding: 6px 10px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
-      max-width: min(500px, 40vw);
+      max-width: min(510px, 40vw);
     }
     .signal-bar.hidden { display: none; }
     .signal-label {
@@ -141,7 +142,7 @@
     .note-input {
       background: rgba(255,255,255,0.06); border: 1px solid var(--border-soft); border-radius: 4px;
       color: var(--ink); font-family: 'Segoe UI', system-ui, sans-serif; font-size: 11.5px;
-      padding: 4px 8px; width: 128px; outline: none; user-select: text; -webkit-user-select: text;
+      padding: 4px 8px; width: 124px; outline: none; user-select: text; -webkit-user-select: text;
     }
     .note-input:focus { border-color: var(--cyan); }
     .note-input::placeholder { color: var(--muted); }
@@ -215,8 +216,7 @@
     .toast.show { opacity: 1; }
 
     @media (max-width: 980px) {
-      .editorial-card { max-width: 100%; }
-      .signal-bar { max-width: 100%; }
+      .editorial-card, .signal-bar { max-width: 100%; }
       .bottom-right { align-items: flex-start; width: 100%; }
     }
   </style>
@@ -229,35 +229,37 @@
       <div class="group">
         <div class="pill" id="statusPill">
           <span class="dot" id="statusDot"></span>
-          <span class="role-badge viewer" id="roleBadge">VIEWER</span>
+          <span class="role-badge viewer" id="roleBadge">00 · OPEN</span>
           <span id="statusText">Connecting…</span>
         </div>
         <div class="pill" id="presencePill">
-          <span id="presenceText">0 viewers · waiting for host</span>
+          <span id="presenceText">0 students · waiting for host</span>
         </div>
         <div class="pill signal-on" id="studentPermPill" style="display:none">
           <span id="studentPermText">SIGNAL ON · Click to ping</span>
         </div>
       </div>
 
-      <!-- Host Controls (cryptographically unlocked only) -->
+      <!-- Host Controls (ECDSA P-256 unlocked only) -->
       <div class="group" id="hostControls" style="display:none">
         <button id="btnMR" class="xr-primary" disabled>MR</button>
         <button id="btnVR" class="xr-secondary" disabled>VR</button>
-        <button class="scene-btn scene-active" data-scene="0">01 Stage</button>
-        <button class="scene-btn" data-scene="1">02 Opacity</button>
-        <button class="scene-btn" data-scene="2">03 Swarm</button>
-        <button class="scene-btn" data-scene="3">04 Subtract</button>
-        <button id="btnSceneAction" class="xr-secondary">Focus Next</button>
+        <button class="scene-btn scene-active" data-scene="0">00 Open</button>
+        <button class="scene-btn" data-scene="1">01 Who I Am</button>
+        <button class="scene-btn" data-scene="2">02 Objectives</button>
+        <button class="scene-btn" data-scene="3">03 Fora de Eixo</button>
+        <button id="btnSceneAction" class="xr-secondary">Next →</button>
+        <button id="btnVideoPlay" style="display:none">Pause</button>
+        <button id="btnAudioHost" style="display:none">Sound: Off</button>
         <button id="btnInteractive" class="mode-signal">Signal (I)</button>
         <button id="btnClearPings">Clear</button>
-        <button id="btnReset">Reset (R)</button>
         <button id="btnShare">Share</button>
         <button id="btnSwitchViewer">Preview</button>
       </div>
 
       <!-- Student Controls (clean single strip — NEVER exposes Host) -->
       <div class="group" id="viewerControls">
+        <button id="btnAudioViewer" style="display:none">Sound: Off</button>
         <button id="btnCamDirector" class="active">1 · Director</button>
         <button id="btnCamOrbit">2 · Orbit</button>
         <button id="btnCamPov">3 · POV</button>
@@ -269,25 +271,25 @@
       <!-- Razor-sharp 2D Editorial Caption (always legible on 13" laptops!) -->
       <div class="editorial-card" id="editorialCard">
         <div class="editorial-top">
-          <span class="editorial-kicker" id="edKicker">ACT I · SPATIAL CURATION</span>
+          <span class="editorial-kicker" id="edKicker">AVANS / ST. JOOST · MASTERCLASS</span>
           <div class="state-badges" id="edBadges"></div>
         </div>
         <h1 class="editorial-headline" id="edHeadline">Making Before Knowing</h1>
-        <p class="editorial-body" id="edBody">Live spatial prototypes where the 3D form adapts to each artistic concept.</p>
+        <p class="editorial-body" id="edBody">AI-Assisted Creative Development as an Emerging Artistic Methodology · João Azevedo.</p>
       </div>
 
-      <!-- Compact bottom-right Student Signal Bar + Hide HUD -->
+      <!-- Compact bottom-right Student Ping Bar + Hide HUD -->
       <div class="bottom-right">
         <div class="signal-bar hidden" id="signalBar">
           <span class="signal-label">Ping:</span>
-          <button class="chip selected" data-note="Look here">Look here</button>
-          <button class="chip" data-note="Too literal">Too literal</button>
-          <button class="chip" data-note="Scale">Scale</button>
-          <button class="chip" data-note="Remove?">Remove?</button>
+          <button class="chip selected" data-note="My focus">My focus</button>
+          <button class="chip" data-note="Curious">Curious</button>
+          <button class="chip" data-note="Skeptical">Skeptical</button>
+          <button class="chip" data-note="Question">Question</button>
           <input class="note-input" id="customNoteInput" type="text" maxlength="24" placeholder="Note…" />
         </div>
         <div class="mini-footer">
-          <span id="bottomActionHint">Click artefact to ping · 1/2/3 camera</span>
+          <span id="bottomActionHint">Click to place a 3D beacon · 1/2/3 camera</span>
           <button id="btnHideHud" class="mini-btn">Hide HUD (H)</button>
         </div>
       </div>

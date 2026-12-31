@@ -122,8 +122,8 @@ function defaultArcPanels() {
 }
 
 const roomState = {
-  sceneIdx: 0, sceneState: { regime: 1, metaphor: 0, layers: [true, true, true, true] },
-  layout: 'arc', palette: 0, focusedPanel: 0, interactiveMode: 'signal', panels: defaultArcPanels(),
+  sceneIdx: 0, sceneState: { whoFocus: 0, objFocus: -1, objVotes: [0, 0, 0], videoClip: 0, videoPlaying: true, videoTime: 0 },
+  layout: 'arc', palette: 0, focusedPanel: -1, interactiveMode: 'signal', panels: defaultArcPanels(),
   host: { active: false, mode: 'desktop', head: { p: [0, 1.6, 0], q: [0, 0, 0, 1] }, hands: [{ active: false }, { active: false }] },
   lastSignedState: null,
 };
