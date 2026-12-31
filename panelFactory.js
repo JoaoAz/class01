@@ -255,23 +255,26 @@ export function createSpatialPanel(spec) {
 export function createConsoleButton(label, action, width = 0.22, accent = '#42BEFF') {
   const H = 0.085;
   const canvas = document.createElement('canvas');
-  canvas.width = 320;
+  canvas.width = 360;
   canvas.height = 120;
   const ctx = canvas.getContext('2d');
+  let curLabel = label;
+  let curAccent = accent;
+  let curHover = false;
 
-  function redraw(hovered = false) {
-    ctx.fillStyle = hovered ? '#13283B' : '#0B111B';
-    ctx.fillRect(0, 0, 320, 120);
-    ctx.strokeStyle = hovered ? '#FFFFFF' : accent;
-    ctx.lineWidth = hovered ? 6 : 3;
-    ctx.strokeRect(4, 4, 312, 112);
-    ctx.fillStyle = hovered ? '#FFFFFF' : accent;
-    ctx.font = '700 32px Consolas, "JetBrains Mono", monospace';
+  function redraw() {
+    ctx.fillStyle = curHover ? '#13283B' : '#0B111B';
+    ctx.fillRect(0, 0, 360, 120);
+    ctx.strokeStyle = curHover ? '#FFFFFF' : curAccent;
+    ctx.lineWidth = curHover ? 6 : 3;
+    ctx.strokeRect(4, 4, 352, 112);
+    ctx.fillStyle = curHover ? '#FFFFFF' : curAccent;
+    ctx.font = '700 28px Consolas, "JetBrains Mono", monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(label, 160, 62);
+    ctx.fillText(curLabel, 180, 62);
   }
-  redraw(false);
+  redraw();
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -281,9 +284,84 @@ export function createConsoleButton(label, action, width = 0.22, accent = '#42BE
     isConsoleBtn: true,
     action,
     setHover(state) {
-      redraw(state);
+      if (curHover === state) return;
+      curHover = state;
+      redraw();
+      tex.needsUpdate = true;
+    },
+    setAppearance(nextLabel, nextAccent) {
+      curLabel = nextLabel;
+      curAccent = nextAccent;
+      redraw();
       tex.needsUpdate = true;
     },
   };
   return mesh;
+}
+
+export function createSpatialBeacon({ tag = 'STUDENT', note = '', color = '#3DE09A' }) {
+  const group = new THREE.Group();
+  const c = new THREE.Color(color);
+
+  // Glowing center orb
+  const core = new THREE.Mesh(
+    new THREE.SphereGeometry(0.032, 18, 18),
+    new THREE.MeshBasicMaterial({ color: c })
+  );
+  group.add(core);
+
+  // Expanding pulse ring
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: c, transparent: true, opacity: 0.9, side: THREE.DoubleSide,
+  });
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.048, 0.062, 36), ringMat);
+  group.add(ring);
+
+  // Vertical stem + billboard tag badge above the beacon
+  const stem = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.0035, 0.0035, 0.18, 8),
+    new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.9 })
+  );
+  stem.position.y = 0.09;
+  group.add(stem);
+
+  // Crisp floating label sprite
+  const labelCanvas = document.createElement('canvas');
+  labelCanvas.width = 560;
+  labelCanvas.height = 148;
+  const ctx = labelCanvas.getContext('2d');
+  ctx.fillStyle = 'rgba(6, 10, 16, 0.96)';
+  ctx.fillRect(6, 6, 548, 136);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 6;
+  ctx.strokeRect(6, 6, 548, 136);
+
+  ctx.fillStyle = color;
+  ctx.font = '700 32px Consolas, "JetBrains Mono", monospace';
+  ctx.fillText(tag, 28, note ? 52 : 84);
+
+  if (note) {
+    ctx.fillStyle = '#F7F9FC';
+    ctx.font = '700 42px "Segoe UI", system-ui, sans-serif';
+    ctx.fillText(note.slice(0, 22), 28, 112);
+  }
+
+  const tex = new THREE.CanvasTexture(labelCanvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const badgeMat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+  const badge = new THREE.Sprite(badgeMat);
+  badge.scale.set(0.68, 0.18, 1);
+  badge.position.set(0, 0.27, 0);
+  badge.renderOrder = 20;
+  group.add(badge);
+
+  group.userData = {
+    createdAt: performance.now(),
+    durationMs: 14000,
+    ring,
+    ringMat,
+    core,
+    badgeMat,
+  };
+  return group;
 }

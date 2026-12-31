@@ -1,35 +1,49 @@
 import * as THREE from 'three';
 import { OrbitControls } from './vendor/OrbitControls.js';
-import { PALETTES, PANEL_SPECS, createSpatialPanel, createConsoleButton } from './panelFactory.js';
+import {
+  PALETTES,
+  PANEL_SPECS,
+  createSpatialPanel,
+  createConsoleButton,
+  createSpatialBeacon,
+} from './panelFactory.js';
 import { LiveSyncClient } from './syncTransport.js';
 
 // ---------------------------------------------------------------------------
-// 1. Role, Room & DOM Elements
+// 1. Role, Room, Permissions & DOM Elements
 // ---------------------------------------------------------------------------
 const params = new URLSearchParams(window.location.search);
 let role = params.get('role') === 'host' ? 'host' : 'viewer';
 const roomCode = (params.get('room') || 'class01').replace(/[^a-zA-Z0-9_-]/g, '') || 'class01';
 
-let viewerCamMode = 'director'; // 'director' | 'orbit' | 'pov'
-let currentLayout = 'arc';      // 'arc' | 'corridor' | 'ring'
+let viewerCamMode = 'director';      // 'director' | 'orbit' | 'pov'
+let currentLayout = 'arc';           // 'arc' | 'corridor' | 'ring'
 let currentPalette = 0;
 let focusedPanel = -1;
-let xrMode = 'desktop';         // 'desktop' | 'vr' | 'mr'
+let interactiveMode = 'signal';      // 'locked' | 'signal' | 'interactive'
+let xrMode = 'desktop';              // 'desktop' | 'vr' | 'mr'
 let hostOnline = false;
 let hostModeRemote = 'desktop';
 let transportConnected = false;
 let transportLabel = 'Connecting…';
+let selectedPingTag = 'Look here';
 
 const canvas = document.getElementById('stage');
 const statusDot = document.getElementById('statusDot');
 const roleBadge = document.getElementById('roleBadge');
 const statusText = document.getElementById('statusText');
 const presenceText = document.getElementById('presenceText');
+const studentPermPill = document.getElementById('studentPermPill');
+const studentPermText = document.getElementById('studentPermText');
 const hostControls = document.getElementById('hostControls');
 const viewerControls = document.getElementById('viewerControls');
+const signalBar = document.getElementById('signalBar');
+const customNoteInput = document.getElementById('customNoteInput');
 const bottomHint = document.getElementById('bottomHint');
 const btnMR = document.getElementById('btnMR');
 const btnVR = document.getElementById('btnVR');
+const btnInteractive = document.getElementById('btnInteractive');
+const btnClearPings = document.getElementById('btnClearPings');
 const btnLayout = document.getElementById('btnLayout');
 const btnPalette = document.getElementById('btnPalette');
 const btnReset = document.getElementById('btnReset');
@@ -85,6 +99,8 @@ floorGrid.material.transparent = true;
 floorGrid.material.opacity = 0.65;
 envGroup.add(floorGrid);
 
+const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+
 const platformGroup = new THREE.Group();
 scene.add(platformGroup);
 
@@ -133,7 +149,7 @@ const motes = new THREE.Points(moteGeo, moteMat);
 envGroup.add(motes);
 
 // ---------------------------------------------------------------------------
-// 3. The 5 Spatial Panels + Target Interpolation Buffers
+// 3. The 5 Spatial Panels + Target Buffers + Student Ownership Metadata
 // ---------------------------------------------------------------------------
 const panels = [];
 const panelHitboxes = [];
@@ -148,7 +164,10 @@ for (const spec of PANEL_SPECS) {
     p: new THREE.Vector3(0, 1.54, -2.6),
     q: new THREE.Quaternion(),
     s: 1.0,
-    grab: -1,
+    grab: -1,             // >= 0 when Host is holding it
+    studentOwner: null,   // senderId when a student is dragging it in Co-Edit mode
+    studentColor: '#3DE09A',
+    studentUntil: 0,
   });
 }
 
@@ -196,6 +215,7 @@ function applyFormation(layoutName, snap = false) {
     panelTargets[i].q.copy(targets[i].q);
     panelTargets[i].s = targets[i].s;
     panelTargets[i].grab = -1;
+    panelTargets[i].studentOwner = null;
     if (snap) {
       panels[i].position.copy(targets[i].p);
       panels[i].quaternion.copy(targets[i].q);
@@ -214,6 +234,7 @@ function focusPanel(idx) {
   focusedPanel = idx;
   const base = computeLayoutTargets(currentLayout);
   for (let i = 0; i < panels.length; i++) {
+    panelTargets[i].studentOwner = null;
     if (i === idx) {
       panelTargets[i].p.set(0, 1.54, -1.65);
       panelTargets[i].q.set(0, 0, 0, 1);
@@ -245,31 +266,141 @@ function applyPalette(idx) {
 applyFormation('arc', true);
 
 // ---------------------------------------------------------------------------
-// 4. Floating In-VR / MR Waist Console
+// 4. Bidirectional 3D Student Beacons + Remote Student Manipulation Rays
+// ---------------------------------------------------------------------------
+const activeBeacons = [];
+
+function spawnBeacon({ panelId = -1, localP = null, p = [0, 1.5, -2], tag = 'STUDENT', note = '', color = '#3DE09A' }) {
+  const beacon = createSpatialBeacon({ tag, note, color });
+  if (panelId >= 0 && panels[panelId] && Array.isArray(localP)) {
+    // Attach directly to panel so it rides with the panel if Host grabs it in Quest 3!
+    beacon.position.set(localP[0], localP[1], localP[2] + 0.025);
+    panels[panelId].add(beacon);
+    beacon.userData.parentObj = panels[panelId];
+  } else {
+    beacon.position.set(p[0], p[1], p[2]);
+    scene.add(beacon);
+    beacon.userData.parentObj = scene;
+  }
+  activeBeacons.push(beacon);
+  // Keep at most 18 simultaneous beacons for clean visual clarity
+  while (activeBeacons.length > 18) {
+    const old = activeBeacons.shift();
+    old.userData.parentObj?.remove(old);
+  }
+}
+
+function clearAllBeacons() {
+  while (activeBeacons.length) {
+    const b = activeBeacons.pop();
+    b.userData.parentObj?.remove(b);
+  }
+}
+
+// Remote student manipulation rays (visible to Host in Quest 3 + other Viewers!)
+const studentRays = new Map(); // senderId -> { line, dot, mat, lastSeen }
+
+function updateStudentRay(senderId, colorHex, originArr, hitArr, active) {
+  let rec = studentRays.get(senderId);
+  if (!active) {
+    if (rec) {
+      rec.line.visible = false;
+      rec.dot.visible = false;
+    }
+    return;
+  }
+  if (!rec) {
+    const c = new THREE.Color(colorHex || '#3DE09A');
+    const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
+    const mat = new THREE.LineBasicMaterial({ color: c, transparent: true, opacity: 0.85 });
+    const line = new THREE.Line(geo, mat);
+    const dot = new THREE.Mesh(new THREE.SphereGeometry(0.026, 14, 14), new THREE.MeshBasicMaterial({ color: c }));
+    scene.add(line, dot);
+    rec = { line, dot, mat, lastSeen: performance.now() };
+    studentRays.set(senderId, rec);
+  }
+  rec.lastSeen = performance.now();
+  rec.line.visible = true;
+  rec.dot.visible = true;
+  const pos = rec.line.geometry.attributes.position;
+  pos.setXYZ(0, originArr[0], originArr[1], originArr[2]);
+  pos.setXYZ(1, hitArr[0], hitArr[1], hitArr[2]);
+  pos.needsUpdate = true;
+  rec.dot.position.set(hitArr[0], hitArr[1], hitArr[2]);
+}
+
+// ---------------------------------------------------------------------------
+// 5. Floating In-VR / MR Waist Console (2 Crisp Rows for Quest 3!)
 // ---------------------------------------------------------------------------
 const vrConsole = new THREE.Group();
-vrConsole.position.set(0, 0.88, -0.78);
+vrConsole.position.set(0, 0.86, -0.78);
 vrConsole.rotation.x = -0.45;
 vrConsole.visible = false;
 scene.add(vrConsole);
 
 const consoleButtons = [];
-const btnDefs = [
+const row1Defs = [
   ['ARC', 'arc', '#42BEFF'],
   ['CORRIDOR', 'corridor', '#42BEFF'],
   ['RING', 'ring', '#42BEFF'],
   ['PALETTE', 'palette', '#E2D4B7'],
   ['RESET', 'reset', '#E66A84'],
 ];
-btnDefs.forEach(([label, action, color], i) => {
-  const b = createConsoleButton(label, action, 0.21, color);
-  b.position.x = (i - 2) * 0.23;
+row1Defs.forEach(([label, action, color], i) => {
+  const b = createConsoleButton(label, action, 0.205, color);
+  b.position.set((i - 2) * 0.225, 0.055, 0);
   vrConsole.add(b);
   consoleButtons.push(b);
 });
 
+// Second row: Interactive Permission Toggle + Clear Pings right under João's hands!
+const vrPermBtn = createConsoleButton('STUDENTS: SIGNAL', 'toggle_interactive', 0.44, '#42BEFF');
+vrPermBtn.position.set(-0.14, -0.055, 0);
+vrConsole.add(vrPermBtn);
+consoleButtons.push(vrPermBtn);
+
+const vrClearBtn = createConsoleButton('CLEAR PINGS', 'clear_pings', 0.28, '#E66A84');
+vrClearBtn.position.set(0.26, -0.055, 0);
+vrConsole.add(vrClearBtn);
+consoleButtons.push(vrClearBtn);
+
+function applyInteractiveMode(mode, silent = false) {
+  interactiveMode = mode;
+  // Update Host HUD + Quest 3 Console Button
+  if (mode === 'interactive') {
+    btnInteractive.textContent = 'Students: Co-Edit (I)';
+    btnInteractive.className = 'mode-coedit';
+    vrPermBtn.userData.setAppearance('STUDENTS: CO-EDIT', '#3DE09A');
+    studentPermPill.className = 'pill interactive-on';
+    studentPermText.textContent = 'CO-EDIT ON · Drag panels or click to ping';
+  } else if (mode === 'signal') {
+    btnInteractive.textContent = 'Students: Signal (I)';
+    btnInteractive.className = 'mode-signal';
+    vrPermBtn.userData.setAppearance('STUDENTS: SIGNAL', '#42BEFF');
+    studentPermPill.className = 'pill signal-on';
+    studentPermText.textContent = 'SIGNAL ON · Click any panel to ping';
+  } else {
+    btnInteractive.textContent = 'Students: Locked (I)';
+    btnInteractive.className = '';
+    vrPermBtn.userData.setAppearance('STUDENTS: LOCKED', '#8A99AE');
+    studentPermPill.className = 'pill';
+    studentPermText.textContent = 'OBSERVING · Stage locked by Host';
+  }
+
+  // If moving out of interactive, release any active student grab cleanly
+  if (mode !== 'interactive') {
+    for (const t of panelTargets) t.studentOwner = null;
+    if (studentGrabId >= 0) endStudentGrab();
+  }
+  updateHudState();
+  if (!silent) {
+    const label = mode === 'interactive' ? 'CO-EDIT (students can move panels + ping)' : mode === 'signal' ? 'SIGNAL (students can drop 3D beacons)' : 'LOCKED (observe only)';
+    showToast(`Students: ${label}`);
+  }
+}
+
 // ---------------------------------------------------------------------------
-// 5. Remote Host Avatar (Visible to Desktop Viewers)
+// 6. Remote Host Avatar (Visible to Desktop Viewers)
 // ---------------------------------------------------------------------------
 const remoteAvatar = new THREE.Group();
 remoteAvatar.visible = false;
@@ -346,7 +477,7 @@ const remoteTarget = {
 };
 
 // ---------------------------------------------------------------------------
-// 6. Quest 3 WebXR Controllers + Hand Tracking Manipulation
+// 7. Quest 3 WebXR Controllers + Hand Tracking Manipulation
 // ---------------------------------------------------------------------------
 const raycaster = new THREE.Raycaster();
 const tmpMat4 = new THREE.Matrix4();
@@ -442,6 +573,8 @@ function onXRPress(handState) {
   }
   if (hitPanelId === -1) return;
 
+  // Host ALWAYS overrides any student currently touching this panel!
+  panelTargets[hitPanelId].studentOwner = null;
   handState.isGrabbing = true;
   handState.grabPanelId = hitPanelId;
   focusedPanel = -1;
@@ -467,6 +600,7 @@ function onXRPress(handState) {
   const invCtrl = handState.controller.matrixWorld.clone().invert();
   handState.grabOffsetMatrix.multiplyMatrices(invCtrl, panel.matrixWorld);
   panelTargets[hitPanelId].grab = handState.idx;
+  broadcastHost(true);
 }
 
 function releaseHandGrab(handState) {
@@ -503,21 +637,40 @@ function triggerConsoleAction(act) {
   } else if (act === 'reset') {
     applyFormation('arc', false);
     applyPalette(0);
+    clearAllBeacons();
+    sync.sendClearPings();
     showToast('Stage reset');
+  } else if (act === 'toggle_interactive') {
+    const next = interactiveMode === 'signal' ? 'interactive' : interactiveMode === 'interactive' ? 'locked' : 'signal';
+    applyInteractiveMode(next, false);
+  } else if (act === 'clear_pings') {
+    clearAllBeacons();
+    sync.sendClearPings();
+    showToast('Cleared student beacons');
   }
   broadcastHost(true);
 }
 
 // ---------------------------------------------------------------------------
-// 7. Desktop Host Mouse/Keyboard Manipulation
+// 8. Desktop Mouse/Keyboard Manipulation (BOTH Host AND Student Bidirectional!)
 // ---------------------------------------------------------------------------
 const mouseNdc = new THREE.Vector2();
 const dragPlane = new THREE.Plane();
 const dragHitPoint = new THREE.Vector3();
 const dragOffset = new THREE.Vector3();
+
+// Host desktop drag state
 let desktopGrabId = -1;
 let desktopHoverId = -1;
 let desktopRayHit = new THREE.Vector3(0, 1.5, -2.5);
+
+// Student (Viewer) bidirectional click/ping + co-edit drag state
+let pointerDownXY = null;
+let studentDownPanelId = -1;
+let studentDownHitPoint = new THREE.Vector3();
+let studentGrabId = -1;
+let studentHoverId = -1;
+let studentLastSend = 0;
 
 function updateMouseNdc(e) {
   const rect = canvas.getBoundingClientRect();
@@ -525,77 +678,240 @@ function updateMouseNdc(e) {
   mouseNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
 }
 
+function getStudentNoteText() {
+  const custom = customNoteInput.value.trim();
+  return custom || selectedPingTag;
+}
+
+const r4 = (v) => Math.round(v * 10000) / 10000;
+const r3 = (v) => Math.round(v * 1000) / 1000;
+
+function emitStudentPanelTransform(pid, active = true, force = false) {
+  const now = performance.now();
+  if (!force && now - studentLastSend < 42) return;
+  studentLastSend = now;
+  const pl = panels[pid];
+  const camP = camera.position;
+  sync.sendStudentPanel({
+    panelId: pid,
+    active,
+    p: [r4(pl.position.x), r4(pl.position.y), r4(pl.position.z)],
+    q: [r4(pl.quaternion.x), r4(pl.quaternion.y), r4(pl.quaternion.z), r4(pl.quaternion.w)],
+    s: r3(pl.scale.x),
+    rayOrigin: [r3(camP.x), r3(camP.y - 0.25), r3(camP.z)],
+    rayHit: [r3(pl.position.x), r3(pl.position.y), r3(pl.position.z)],
+  });
+}
+
+function endStudentGrab() {
+  if (studentGrabId < 0) return;
+  const pid = studentGrabId;
+  studentGrabId = -1;
+  emitStudentPanelTransform(pid, false, true);
+  if (role === 'viewer' && viewerCamMode === 'orbit') controls.enabled = true;
+  canvas.style.cursor = 'default';
+}
+
 canvas.addEventListener('pointerdown', (e) => {
-  if (role !== 'host' || renderer.xr.isPresenting || e.button !== 0) return;
+  if (renderer.xr.isPresenting || e.button !== 0) return;
   updateMouseNdc(e);
   raycaster.setFromCamera(mouseNdc, camera);
   const hits = raycaster.intersectObjects(panelHitboxes, false);
-  if (hits.length > 0) {
-    desktopGrabId = hits[0].object.userData.panelId;
-    focusedPanel = -1;
-    const panel = panels[desktopGrabId];
-    const camDir = new THREE.Vector3();
-    camera.getWorldDirection(camDir);
-    dragPlane.setFromNormalAndCoplanarPoint(camDir.negate(), hits[0].point);
-    dragOffset.subVectors(panel.position, hits[0].point);
-    panelTargets[desktopGrabId].grab = 1;
-    canvas.setPointerCapture(e.pointerId);
-  }
-});
 
-canvas.addEventListener('pointermove', (e) => {
-  if (role !== 'host' || renderer.xr.isPresenting) return;
-  updateMouseNdc(e);
-  raycaster.setFromCamera(mouseNdc, camera);
-
-  if (desktopGrabId >= 0) {
-    if (raycaster.ray.intersectPlane(dragPlane, dragHitPoint)) {
-      const nextPos = dragHitPoint.clone().add(dragOffset);
-      nextPos.y = Math.max(0.45, Math.min(3.5, nextPos.y));
-      panels[desktopGrabId].position.copy(nextPos);
-      panelTargets[desktopGrabId].p.copy(nextPos);
-      desktopRayHit.copy(nextPos);
+  // ---- HOST DESKTOP ----
+  if (role === 'host') {
+    if (hits.length > 0) {
+      desktopGrabId = hits[0].object.userData.panelId;
+      focusedPanel = -1;
+      panelTargets[desktopGrabId].studentOwner = null;
+      const panel = panels[desktopGrabId];
+      const camDir = new THREE.Vector3();
+      camera.getWorldDirection(camDir);
+      dragPlane.setFromNormalAndCoplanarPoint(camDir.negate(), hits[0].point);
+      dragOffset.subVectors(panel.position, hits[0].point);
+      panelTargets[desktopGrabId].grab = 1;
+      canvas.setPointerCapture(e.pointerId);
+      broadcastHost(true);
     }
     return;
   }
 
-  const hits = raycaster.intersectObjects(panelHitboxes, false);
+  // ---- STUDENT (VIEWER) BIDIRECTIONAL ----
+  if (interactiveMode === 'locked') return;
+  pointerDownXY = { x: e.clientX, y: e.clientY };
+
   if (hits.length > 0) {
-    desktopHoverId = hits[0].object.userData.panelId;
-    desktopRayHit.copy(hits[0].point);
-    canvas.style.cursor = 'grab';
+    const pid = hits[0].object.userData.panelId;
+    studentDownPanelId = pid;
+    studentDownHitPoint.copy(hits[0].point);
+
+    // If Co-Edit (interactive) mode is ON, prepare panel drag cleanly (pausing OrbitControls!)
+    if (interactiveMode === 'interactive') {
+      if (panelTargets[pid].grab >= 0) {
+        showToast('Host is currently holding this panel');
+        return;
+      }
+      const panel = panels[pid];
+      const camDir = new THREE.Vector3();
+      camera.getWorldDirection(camDir);
+      dragPlane.setFromNormalAndCoplanarPoint(camDir.negate(), hits[0].point);
+      dragOffset.subVectors(panel.position, hits[0].point);
+      controls.enabled = false;
+      canvas.setPointerCapture(e.pointerId);
+    }
   } else {
-    desktopHoverId = -1;
-    raycaster.ray.at(3.2, desktopRayHit);
+    studentDownPanelId = -1;
+  }
+});
+
+canvas.addEventListener('pointermove', (e) => {
+  if (renderer.xr.isPresenting) return;
+  updateMouseNdc(e);
+  raycaster.setFromCamera(mouseNdc, camera);
+
+  // ---- HOST DESKTOP ----
+  if (role === 'host') {
+    if (desktopGrabId >= 0) {
+      if (raycaster.ray.intersectPlane(dragPlane, dragHitPoint)) {
+        const nextPos = dragHitPoint.clone().add(dragOffset);
+        nextPos.y = Math.max(0.45, Math.min(3.5, nextPos.y));
+        panels[desktopGrabId].position.copy(nextPos);
+        panelTargets[desktopGrabId].p.copy(nextPos);
+        desktopRayHit.copy(nextPos);
+      }
+      return;
+    }
+    const hits = raycaster.intersectObjects(panelHitboxes, false);
+    if (hits.length > 0) {
+      desktopHoverId = hits[0].object.userData.panelId;
+      desktopRayHit.copy(hits[0].point);
+      canvas.style.cursor = 'grab';
+    } else {
+      desktopHoverId = -1;
+      raycaster.ray.at(3.2, desktopRayHit);
+      canvas.style.cursor = 'default';
+    }
+    return;
+  }
+
+  // ---- STUDENT (VIEWER) ----
+  if (interactiveMode === 'interactive' && studentDownPanelId >= 0 && pointerDownXY) {
+    const moved = Math.hypot(e.clientX - pointerDownXY.x, e.clientY - pointerDownXY.y);
+    if (studentGrabId < 0 && moved > 6) {
+      if (panelTargets[studentDownPanelId].grab >= 0) {
+        studentDownPanelId = -1;
+        return;
+      }
+      studentGrabId = studentDownPanelId;
+      canvas.style.cursor = 'grabbing';
+    }
+    if (studentGrabId >= 0 && raycaster.ray.intersectPlane(dragPlane, dragHitPoint)) {
+      const nextPos = dragHitPoint.clone().add(dragOffset);
+      nextPos.y = Math.max(0.45, Math.min(3.5, nextPos.y));
+      panels[studentGrabId].position.copy(nextPos);
+      panelTargets[studentGrabId].p.copy(nextPos);
+      emitStudentPanelTransform(studentGrabId, true, false);
+    }
+    return;
+  }
+
+  // Hover feedback for students when Signal or Co-Edit is active
+  if (interactiveMode !== 'locked') {
+    const hits = raycaster.intersectObjects(panelHitboxes, false);
+    studentHoverId = hits.length > 0 ? hits[0].object.userData.panelId : -1;
+    canvas.style.cursor = studentHoverId >= 0 ? (interactiveMode === 'interactive' ? 'grab' : 'crosshair') : 'default';
+  } else {
+    studentHoverId = -1;
     canvas.style.cursor = 'default';
   }
 });
 
-canvas.addEventListener('pointerup', () => {
-  if (desktopGrabId >= 0) {
-    panelTargets[desktopGrabId].grab = -1;
-    desktopGrabId = -1;
-    canvas.style.cursor = 'default';
-    broadcastHost(true);
+canvas.addEventListener('pointerup', (e) => {
+  if (role === 'host') {
+    if (desktopGrabId >= 0) {
+      panelTargets[desktopGrabId].grab = -1;
+      desktopGrabId = -1;
+      canvas.style.cursor = 'default';
+      broadcastHost(true);
+    }
+    return;
   }
+
+  // ---- STUDENT (VIEWER) ----
+  const wasDragging = studentGrabId >= 0;
+  if (wasDragging) {
+    endStudentGrab();
+  } else if (pointerDownXY && interactiveMode !== 'locked') {
+    // Clean quick click (< 6 px move) -> DROP A 3D SPATIAL BEACON!
+    const moved = Math.hypot(e.clientX - pointerDownXY.x, e.clientY - pointerDownXY.y);
+    if (moved <= 6) {
+      updateMouseNdc(e);
+      raycaster.setFromCamera(mouseNdc, camera);
+      const note = getStudentNoteText();
+      const hits = raycaster.intersectObjects(panelHitboxes, false);
+
+      if (hits.length > 0) {
+        const pid = hits[0].object.userData.panelId;
+        const worldPt = hits[0].point.clone();
+        const localPt = panels[pid].worldToLocal(worldPt.clone());
+        const ping = {
+          panelId: pid,
+          localP: [r3(localPt.x), r3(localPt.y), r3(localPt.z)],
+          p: [r3(worldPt.x), r3(worldPt.y), r3(worldPt.z)],
+          note,
+        };
+        spawnBeacon({ ...ping, tag: sync.shortTag, color: sync.color });
+        sync.sendStudentPing(ping);
+        showToast(`Ping sent to Host: "${note}"`);
+      } else {
+        const floorPt = new THREE.Vector3();
+        if (raycaster.ray.intersectPlane(floorPlane, floorPt) && floorPt.length() < 9.0) {
+          const ping = {
+            panelId: -1,
+            localP: null,
+            p: [r3(floorPt.x), 0.04, r3(floorPt.z)],
+            note,
+          };
+          spawnBeacon({ ...ping, tag: sync.shortTag, color: sync.color });
+          sync.sendStudentPing(ping);
+          showToast(`Floor beacon sent: "${note}"`);
+        }
+      }
+    }
+  }
+
+  pointerDownXY = null;
+  studentDownPanelId = -1;
+  if (role === 'viewer' && viewerCamMode === 'orbit') controls.enabled = true;
 });
 
 canvas.addEventListener('wheel', (e) => {
-  if (role !== 'host' || renderer.xr.isPresenting) return;
-  const id = desktopGrabId >= 0 ? desktopGrabId : desktopHoverId;
-  if (id < 0) return;
-  e.preventDefault();
-  const panel = panels[id];
-  const dir = new THREE.Vector3().subVectors(panel.position, camera.position).normalize();
-  const delta = -Math.sign(e.deltaY) * 0.16;
-  panel.position.addScaledVector(dir, delta);
-  if (panel.position.distanceTo(camera.position) < 0.7) {
-    panel.position.copy(camera.position).addScaledVector(dir, 0.7);
+  if (renderer.xr.isPresenting) return;
+  if (role === 'host') {
+    const id = desktopGrabId >= 0 ? desktopGrabId : desktopHoverId;
+    if (id < 0) return;
+    e.preventDefault();
+    const panel = panels[id];
+    const dir = new THREE.Vector3().subVectors(panel.position, camera.position).normalize();
+    panel.position.addScaledVector(dir, -Math.sign(e.deltaY) * 0.16);
+    if (panel.position.distanceTo(camera.position) < 0.7) panel.position.copy(camera.position).addScaledVector(dir, 0.7);
+    panelTargets[id].p.copy(panel.position);
+    return;
   }
-  panelTargets[id].p.copy(panel.position);
+  // Student depth scroll in Co-Edit mode (while actively dragging a panel!)
+  if (role === 'viewer' && interactiveMode === 'interactive' && studentGrabId >= 0) {
+    e.preventDefault();
+    const panel = panels[studentGrabId];
+    const dir = new THREE.Vector3().subVectors(panel.position, camera.position).normalize();
+    panel.position.addScaledVector(dir, -Math.sign(e.deltaY) * 0.16);
+    if (panel.position.distanceTo(camera.position) < 0.7) panel.position.copy(camera.position).addScaledVector(dir, 0.7);
+    panelTargets[studentGrabId].p.copy(panel.position);
+    emitStudentPanelTransform(studentGrabId, true, false);
+  }
 }, { passive: false });
 
 window.addEventListener('keydown', (e) => {
+  if (document.activeElement === customNoteInput) return; // Never hijack typing inside custom note box!
   const k = e.key.toLowerCase();
   if (k === 'h') {
     document.body.classList.toggle('hud-hidden');
@@ -605,10 +921,23 @@ window.addEventListener('keydown', (e) => {
     if (k === '1') setViewerCamera('director');
     if (k === '2') setViewerCamera('orbit');
     if (k === '3') setViewerCamera('pov');
+    if (interactiveMode === 'interactive') {
+      const sid = studentGrabId >= 0 ? studentGrabId : studentHoverId;
+      if (sid >= 0 && panelTargets[sid].grab < 0) {
+        if (k === 'q') { panels[sid].rotateY(0.14); panelTargets[sid].q.copy(panels[sid].quaternion); emitStudentPanelTransform(sid, true, true); }
+        else if (k === 'e') { panels[sid].rotateY(-0.14); panelTargets[sid].q.copy(panels[sid].quaternion); emitStudentPanelTransform(sid, true, true); }
+        else if (k === '=' || k === '+' || k === ']') { const ns = Math.min(2.2, panels[sid].scale.x + 0.08); panels[sid].scale.setScalar(ns); panelTargets[sid].s = ns; emitStudentPanelTransform(sid, true, true); }
+        else if (k === '-' || k === '[') { const ns = Math.max(0.5, panels[sid].scale.x - 0.08); panels[sid].scale.setScalar(ns); panelTargets[sid].s = ns; emitStudentPanelTransform(sid, true, true); }
+      }
+    }
     return;
   }
+
+  // Host keyboard controls
   const activeId = desktopGrabId >= 0 ? desktopGrabId : desktopHoverId;
-  if (k === 'q' && activeId >= 0) {
+  if (k === 'i') {
+    triggerConsoleAction('toggle_interactive');
+  } else if (k === 'q' && activeId >= 0) {
     panels[activeId].rotateY(0.14);
     panelTargets[activeId].q.copy(panels[activeId].quaternion);
   } else if (k === 'e' && activeId >= 0) {
@@ -636,7 +965,7 @@ window.addEventListener('keydown', (e) => {
 });
 
 // ---------------------------------------------------------------------------
-// 8. Dual-Mode Live Sync (Local LAN WSS OR Online GitHub Pages / Vercel MQTT-WSS)
+// 9. Bidirectional Sync Client Wiring
 // ---------------------------------------------------------------------------
 let lastSendTime = 0;
 let recvCount = 0;
@@ -653,12 +982,23 @@ function applyRemoteState(st, snap) {
   if (st.palette !== undefined && st.palette !== currentPalette) {
     applyPalette(st.palette);
   }
+  if (st.interactiveMode && st.interactiveMode !== interactiveMode) {
+    applyInteractiveMode(st.interactiveMode, false);
+  }
   if (st.focusedPanel !== undefined) focusedPanel = st.focusedPanel;
 
   if (Array.isArray(st.panels)) {
     for (const rp of st.panels) {
       const t = panelTargets[rp.id];
       if (!t) continue;
+      // If Host grabbed a panel that this student was dragging -> Host wins immediately!
+      if (role === 'viewer' && studentGrabId === rp.id && (rp.grab ?? -1) >= 0) {
+        endStudentGrab();
+        showToast(`Host took control of Panel 0${rp.id + 1}`);
+      }
+      // Do not overwrite the panel currently being dragged locally by this student (zero rubber-banding!)
+      if (role === 'viewer' && studentGrabId === rp.id && (rp.grab ?? -1) < 0) continue;
+
       t.p.set(rp.p[0], rp.p[1], rp.p[2]);
       t.q.set(rp.q[0], rp.q[1], rp.q[2], rp.q[3]);
       t.s = rp.s ?? 1.0;
@@ -729,15 +1069,47 @@ const sync = new LiveSyncClient({
     hostOnline = false;
     if (role === 'viewer') remoteAvatar.visible = false;
   },
-});
+  onStudentPing: (msg) => {
+    if (interactiveMode === 'locked') return;
+    spawnBeacon(msg);
+    if (role === 'host') showToast(`${msg.tag || 'Student'} pinged: "${msg.note || 'Look here'}"`);
+  },
+  onStudentPanel: (msg) => {
+    if (interactiveMode !== 'interactive') return;
+    const pid = msg.panelId;
+    if (pid === undefined || pid < 0 || pid >= panels.length) return;
+    // Host ALWAYS has priority if holding this panel!
+    const hostHolding = (role === 'host') && (
+      desktopGrabId === pid || xrHands.some((h) => h.isGrabbing && h.grabPanelId === pid)
+    );
+    if (hostHolding || panelTargets[pid].grab >= 0) return;
 
-const r4 = (v) => Math.round(v * 10000) / 10000;
-const r3 = (v) => Math.round(v * 1000) / 1000;
+    const t = panelTargets[pid];
+    if (Array.isArray(msg.p)) t.p.set(msg.p[0], msg.p[1], msg.p[2]);
+    if (Array.isArray(msg.q)) t.q.set(msg.q[0], msg.q[1], msg.q[2], msg.q[3]);
+    if (msg.s !== undefined) t.s = msg.s;
+
+    if (msg.active) {
+      t.studentOwner = msg.sender || 'student';
+      t.studentColor = msg.color || '#3DE09A';
+      t.studentUntil = performance.now() + 900;
+      if (Array.isArray(msg.rayOrigin) && Array.isArray(msg.rayHit)) {
+        updateStudentRay(t.studentOwner, t.studentColor, msg.rayOrigin, msg.rayHit, true);
+      }
+    } else {
+      t.studentOwner = null;
+      updateStudentRay(msg.sender || 'student', t.studentColor, [0, 0, 0], [0, 0, 0], false);
+    }
+  },
+  onClearPings: () => {
+    clearAllBeacons();
+  },
+});
 
 function broadcastHost(force = false) {
   if (role !== 'host' || !transportConnected) return;
   const now = performance.now();
-  const minInterval = sync.transport === 'local' ? 33 : 42; // ~30 Hz local, ~24 Hz public internet
+  const minInterval = sync.transport === 'local' ? 33 : 42;
   if (!force && now - lastSendTime < minInterval) return;
   lastSendTime = now;
 
@@ -805,16 +1177,17 @@ function broadcastHost(force = false) {
     layout: currentLayout,
     palette: currentPalette,
     focusedPanel,
+    interactiveMode,
   }, force);
 }
 
 // ---------------------------------------------------------------------------
-// 9. WebXR Session Launch (Passthrough MR + Immersive VR)
+// 10. WebXR Session Launch (Passthrough MR + Immersive VR)
 // ---------------------------------------------------------------------------
 async function checkXRSupport() {
   if (!navigator.xr) {
-    btnMR.textContent = 'WebXR N/A (Desktop)';
-    btnVR.textContent = 'Use Mouse / Quest';
+    btnMR.textContent = 'WebXR N/A';
+    btnVR.textContent = 'Desktop Sim';
     return;
   }
   try {
@@ -822,8 +1195,8 @@ async function checkXRSupport() {
     const vrOk = await navigator.xr.isSessionSupported('immersive-vr');
     btnMR.disabled = !arOk;
     btnVR.disabled = !vrOk;
-    if (!arOk) btnMR.textContent = 'MR (Quest 3 Only)';
-    if (!vrOk) btnVR.textContent = 'VR (Headset Only)';
+    if (!arOk) btnMR.textContent = 'MR (Quest 3)';
+    if (!vrOk) btnVR.textContent = 'VR (Headset)';
   } catch {
     btnMR.disabled = true;
     btnVR.disabled = true;
@@ -876,14 +1249,14 @@ btnMR.addEventListener('click', () => startXR('immersive-ar'));
 btnVR.addEventListener('click', () => startXR('immersive-vr'));
 
 // ---------------------------------------------------------------------------
-// 10. UI Wiring & Share URLs
+// 11. UI Wiring
 // ---------------------------------------------------------------------------
 function setViewerCamera(mode) {
   viewerCamMode = mode;
   document.getElementById('btnCamDirector').classList.toggle('active', mode === 'director');
   document.getElementById('btnCamOrbit').classList.toggle('active', mode === 'orbit');
   document.getElementById('btnCamPov').classList.toggle('active', mode === 'pov');
-  controls.enabled = (role === 'viewer' && mode === 'orbit');
+  controls.enabled = (role === 'viewer' && mode === 'orbit' && studentGrabId < 0);
   if (mode === 'orbit') controls.target.set(0, 1.50, -1.45);
   showToast(`Camera: ${mode.toUpperCase()}`);
 }
@@ -897,6 +1270,7 @@ function setRole(nextRole) {
 
   sync.setRole(role);
   if (role === 'host') {
+    if (studentGrabId >= 0) endStudentGrab();
     controls.enabled = false;
     remoteAvatar.visible = false;
     camera.position.set(0, 1.65, 2.35);
@@ -914,7 +1288,10 @@ function updateHudState() {
   const isHost = role === 'host';
   hostControls.style.display = isHost ? 'flex' : 'none';
   viewerControls.style.display = isHost ? 'none' : 'flex';
-  roleBadge.textContent = isHost ? `HOST · ${xrMode.toUpperCase()}` : 'VIEWER';
+  studentPermPill.style.display = isHost ? 'none' : 'inline-flex';
+  signalBar.classList.toggle('hidden', isHost || interactiveMode === 'locked');
+
+  roleBadge.textContent = isHost ? `HOST · ${xrMode.toUpperCase()}` : `VIEWER · ${sync.shortTag}`;
   roleBadge.className = `role-badge ${isHost ? '' : 'viewer'}`;
 
   statusDot.className = 'dot ' + (transportConnected ? (isHost ? 'host' : 'live') : 'warn');
@@ -922,11 +1299,30 @@ function updateHudState() {
     ? (isHost ? `${transportLabel} · Live` : (measuredHz > 0 ? `Synced · ${measuredHz} Hz` : transportLabel))
     : transportLabel;
 
-  bottomHint.innerHTML = isHost
-    ? '<strong>HOST</strong> · Quest 3: pinch/trigger to grab, both hands to scale · PC: <strong>drag</strong> panel, <strong>scroll</strong> depth, <strong>Q/E</strong> rotate, <strong>1–5</strong> focus, <strong>R</strong> reset'
-    : '<strong>VIEWER</strong> · Live mirror of Quest 3 manipulation · <strong>1</strong> Director · <strong>2</strong> Free Orbit (drag/zoom) · <strong>3</strong> Host POV · <strong>H</strong> Hide HUD';
+  if (isHost) {
+    bottomHint.innerHTML = '<strong>HOST</strong> · Quest 3 waist console or <strong>I</strong> toggles Student mode (Signal / Co-Edit / Locked) · <strong>R</strong> reset · <strong>1–5</strong> focus';
+  } else if (interactiveMode === 'interactive') {
+    bottomHint.innerHTML = '<strong>CO-EDIT ACTIVE</strong> · <strong>Drag</strong> any panel to move (scroll depth, Q/E rotate, +/- scale) · <strong>Click</strong> to drop a 3D beacon · <strong>1/2/3</strong> camera';
+  } else if (interactiveMode === 'signal') {
+    bottomHint.innerHTML = '<strong>SIGNAL ACTIVE</strong> · <strong>Click</strong> any panel or floor to place a 3D beacon visible inside Quest 3 · <strong>1/2/3</strong> camera · <strong>H</strong> hide HUD';
+  } else {
+    bottomHint.innerHTML = '<strong>VIEWER</strong> · Stage locked by Host · <strong>1</strong> Director · <strong>2</strong> Free Orbit · <strong>3</strong> Host POV · <strong>H</strong> hide HUD';
+  }
 }
 
+// Ping tag quick chips
+const chips = [...document.querySelectorAll('.chip')];
+chips.forEach((chip) => {
+  chip.addEventListener('click', () => {
+    chips.forEach((c) => c.classList.remove('selected'));
+    chip.classList.add('selected');
+    selectedPingTag = chip.dataset.note;
+    customNoteInput.value = '';
+  });
+});
+
+btnInteractive.addEventListener('click', () => triggerConsoleAction('toggle_interactive'));
+btnClearPings.addEventListener('click', () => triggerConsoleAction('clear_pings'));
 btnLayout.addEventListener('click', () => {
   const next = currentLayout === 'arc' ? 'corridor' : currentLayout === 'corridor' ? 'ring' : 'arc';
   triggerConsoleAction(next);
@@ -954,14 +1350,12 @@ function populateShareUrls(localInfo) {
   }
   const base = `${window.location.origin}${window.location.pathname}`;
   const roomQ = roomCode === 'class01' ? '' : `room=${roomCode}`;
-  const hostUrl = roomQ ? `${base}?role=host&${roomQ}` : `${base}?role=host`;
-  const viewerUrl = roomQ ? `${base}?${roomQ}` : base;
-  document.getElementById('hostUrlText').textContent = hostUrl;
-  document.getElementById('viewerUrlText').textContent = viewerUrl;
+  document.getElementById('hostUrlText').textContent = roomQ ? `${base}?role=host&${roomQ}` : `${base}?role=host`;
+  document.getElementById('viewerUrlText').textContent = roomQ ? `${base}?${roomQ}` : base;
 }
 
 // ---------------------------------------------------------------------------
-// 11. Main Render & Simulation Loop
+// 12. Main Render & Simulation Loop
 // ---------------------------------------------------------------------------
 const clock = new THREE.Clock();
 const directorPos = new THREE.Vector3(0.0, 2.02, 3.25);
@@ -999,8 +1393,37 @@ renderer.setAnimationLoop(() => {
 
   motes.rotation.y += dt * 0.018;
 
+  // Animate & auto-expire 3D student beacons
+  for (let i = activeBeacons.length - 1; i >= 0; i--) {
+    const b = activeBeacons[i];
+    const age = now - b.userData.createdAt;
+    const dur = b.userData.durationMs;
+    if (age >= dur) {
+      b.userData.parentObj?.remove(b);
+      activeBeacons.splice(i, 1);
+      continue;
+    }
+    const pulse = (age % 1400) / 1400;
+    const s = 0.8 + pulse * 1.9;
+    b.userData.ring.scale.setScalar(s);
+    const fadeOut = age > dur - 2500 ? Math.max(0, (dur - age) / 2500) : 1.0;
+    b.userData.ringMat.opacity = (1 - pulse) * 0.9 * fadeOut;
+    b.userData.badgeMat.opacity = fadeOut;
+  }
+
+  // Timeout stale student manipulation rays & ownership
+  for (const [sid, rec] of studentRays.entries()) {
+    if (now - rec.lastSeen > 850) {
+      rec.line.visible = false;
+      rec.dot.visible = false;
+    }
+  }
+  for (const t of panelTargets) {
+    if (t.studentOwner && now > t.studentUntil) t.studentOwner = null;
+  }
+
   if (role === 'host') {
-    const smooth = 1 - Math.exp(-9 * dt);
+    const smooth = 1 - Math.exp(-11 * dt);
 
     if (renderer.xr.isPresenting) {
       for (const hs of xrHands) {
@@ -1033,8 +1456,7 @@ renderer.setAnimationLoop(() => {
           const sy = axes.length >= 4 ? axes[3] : axes[1] || 0;
           if (Math.abs(sy) > 0.18) {
             hs.grabOffsetMatrix.elements[14] = THREE.MathUtils.clamp(
-              hs.grabOffsetMatrix.elements[14] + sy * dt * 1.6,
-              -5.0, -0.45
+              hs.grabOffsetMatrix.elements[14] + sy * dt * 1.6, -5.0, -0.45
             );
           }
           if (Math.abs(sx) > 0.25) {
@@ -1113,16 +1535,21 @@ renderer.setAnimationLoop(() => {
     }
 
     for (let i = 0; i < panels.length; i++) {
-      const grabbed = (desktopGrabId === i) || xrHands.some((h) => h.isGrabbing && h.grabPanelId === i);
-      if (!grabbed) {
-        panels[i].position.lerp(panelTargets[i].p, smooth);
-        panels[i].quaternion.slerp(panelTargets[i].q, smooth);
-        panels[i].scale.setScalar(THREE.MathUtils.lerp(panels[i].scale.x, panelTargets[i].s, smooth));
+      const grabbedByHost = (desktopGrabId === i) || xrHands.some((h) => h.isGrabbing && h.grabPanelId === i);
+      const grabbedByStudent = Boolean(panelTargets[i].studentOwner);
+      if (!grabbedByHost) {
+        const k = grabbedByStudent ? (1 - Math.exp(-18 * dt)) : smooth;
+        panels[i].position.lerp(panelTargets[i].p, k);
+        panels[i].quaternion.slerp(panelTargets[i].q, k);
+        panels[i].scale.setScalar(THREE.MathUtils.lerp(panels[i].scale.x, panelTargets[i].s, k));
       }
       const hovered = (desktopHoverId === i) || xrHands.some((h) => h.hoverPanelId === i);
       const bMat = panels[i].userData.borderMat;
-      if (grabbed) {
+      if (grabbedByHost) {
         bMat.color.setHex(0xe2d4b7);
+        bMat.opacity = 1.0;
+      } else if (grabbedByStudent) {
+        bMat.color.set(panelTargets[i].studentColor);
         bMat.opacity = 1.0;
       } else if (hovered) {
         bMat.color.setHex(0x76e0ff);
@@ -1141,17 +1568,24 @@ renderer.setAnimationLoop(() => {
 
     for (let i = 0; i < panels.length; i++) {
       const t = panelTargets[i];
-      panels[i].position.lerp(t.p, kPanel);
-      panels[i].quaternion.slerp(t.q, kPanel);
-      panels[i].scale.setScalar(THREE.MathUtils.lerp(panels[i].scale.x, t.s, kPanel));
+      const grabbedLocally = (studentGrabId === i);
+      if (!grabbedLocally) {
+        panels[i].position.lerp(t.p, kPanel);
+        panels[i].quaternion.slerp(t.q, kPanel);
+        panels[i].scale.setScalar(THREE.MathUtils.lerp(panels[i].scale.x, t.s, kPanel));
+      }
 
-      const isGrab = t.grab >= 0;
-      const isHover = remoteTarget.hands.some((h) => h.active && h.hit === i);
+      const isHostGrab = t.grab >= 0;
+      const isStudentGrab = grabbedLocally || Boolean(t.studentOwner);
+      const isHover = (studentHoverId === i) || remoteTarget.hands.some((h) => h.active && h.hit === i);
       const bMat = panels[i].userData.borderMat;
-      if (isGrab) {
+      if (isHostGrab) {
         bMat.color.setHex(0xe2d4b7);
         bMat.opacity = 1.0;
         activePanelPos = panels[i].position;
+      } else if (isStudentGrab) {
+        bMat.color.set(grabbedLocally ? sync.color : t.studentColor);
+        bMat.opacity = 1.0;
       } else if (isHover) {
         bMat.color.setHex(0x76e0ff);
         bMat.opacity = 0.92;
@@ -1174,9 +1608,7 @@ renderer.setAnimationLoop(() => {
 
       if (rt.active && Array.isArray(rt.joints) && rt.joints.length === JOINT_NAMES.length * 3) {
         const buf = hv.userData.jointBuf;
-        for (let j = 0; j < buf.length; j++) {
-          buf[j] = THREE.MathUtils.lerp(buf[j], rt.joints[j], kAvatar);
-        }
+        for (let j = 0; j < buf.length; j++) buf[j] = THREE.MathUtils.lerp(buf[j], rt.joints[j], kAvatar);
         hv.userData.jointGeo.attributes.position.needsUpdate = true;
         hv.userData.jointPts.visible = true;
       } else {
@@ -1220,5 +1652,6 @@ window.addEventListener('resize', () => {
 });
 
 // Boot
+applyInteractiveMode('signal', true);
 setRole(role);
 sync.start().then((localInfo) => populateShareUrls(localInfo));

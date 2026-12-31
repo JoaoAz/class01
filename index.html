@@ -15,7 +15,7 @@
   <style>
     :root {
       --bg: #070a0f;
-      --glass: rgba(11, 16, 24, 0.80);
+      --glass: rgba(11, 16, 24, 0.82);
       --border: rgba(66, 190, 255, 0.28);
       --border-soft: rgba(180, 205, 230, 0.16);
       --ink: #f3f5f8;
@@ -39,40 +39,69 @@
       padding: 18px 22px; transition: opacity 0.28s ease;
     }
     body.hud-hidden .hud { opacity: 0; }
-    .row { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+    .row { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
     .group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; pointer-events: auto; }
 
     .pill {
       background: var(--glass); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
       border: 1px solid var(--border-soft); border-radius: 6px;
       padding: 8px 13px; display: inline-flex; align-items: center; gap: 9px;
-      font-family: 'JetBrains Mono', Consolas, monospace; font-size: 11.5px; letter-spacing: 0.04em;
+      font-family: 'JetBrains Mono', Consolas, monospace; font-size: 11px; letter-spacing: 0.04em;
     }
+    .pill.interactive-on { border-color: var(--ok); color: var(--ok); background: rgba(14, 34, 28, 0.85); }
+    .pill.signal-on { border-color: var(--cyan); color: var(--cyan); }
     .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
     .dot.live { background: var(--ok); box-shadow: 0 0 10px var(--ok); }
     .dot.host { background: var(--cyan); box-shadow: 0 0 10px var(--cyan); }
     .dot.warn { background: var(--champ); }
 
     button {
-      font-family: 'JetBrains Mono', Consolas, monospace; font-size: 11.5px; font-weight: 600;
+      font-family: 'JetBrains Mono', Consolas, monospace; font-size: 11px; font-weight: 600;
       letter-spacing: 0.05em; text-transform: uppercase;
       color: var(--ink); background: var(--glass); backdrop-filter: blur(12px);
       border: 1px solid var(--border-soft); border-radius: 6px;
-      padding: 9px 14px; cursor: pointer; transition: all 0.16s ease;
+      padding: 8px 13px; cursor: pointer; transition: all 0.16s ease;
     }
     button:hover { border-color: var(--cyan); color: var(--cyan); }
     button.active { background: rgba(66, 190, 255, 0.18); border-color: var(--cyan); color: var(--cyan); }
+    button.mode-coedit { background: rgba(61, 224, 154, 0.18); border-color: var(--ok); color: var(--ok); }
+    button.mode-signal { background: rgba(66, 190, 255, 0.14); border-color: var(--cyan); color: var(--cyan); }
     button.xr-primary {
       background: var(--cyan); color: #04131e; border-color: var(--cyan);
-      padding: 10px 16px; box-shadow: 0 0 22px rgba(66, 190, 255, 0.35);
+      padding: 9px 15px; box-shadow: 0 0 22px rgba(66, 190, 255, 0.35);
     }
     button.xr-primary:hover { background: #74d1ff; color: #04131e; }
     button.xr-secondary { border-color: var(--champ); color: var(--champ); }
     button.xr-secondary:hover { background: rgba(226, 212, 183, 0.14); }
     button:disabled { opacity: 0.38; cursor: not-allowed; }
 
+    /* Student Signal Bar (bottom-left in Viewer mode) */
+    .signal-bar {
+      background: var(--glass); backdrop-filter: blur(12px);
+      border: 1px solid var(--border-soft); border-radius: 8px;
+      padding: 8px 12px; display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
+      pointer-events: auto;
+    }
+    .signal-bar.hidden { display: none; }
+    .signal-label {
+      font-family: 'JetBrains Mono', Consolas, monospace; font-size: 10px;
+      color: var(--cyan); text-transform: uppercase; letter-spacing: 0.08em; margin-right: 2px;
+    }
+    .chip {
+      padding: 5px 9px; font-size: 10.5px; text-transform: none; letter-spacing: 0.01em;
+      border-radius: 4px; background: rgba(255,255,255,0.04);
+    }
+    .chip.selected { background: rgba(61, 224, 154, 0.22); border-color: var(--ok); color: var(--ok); }
+    .note-input {
+      background: rgba(255,255,255,0.06); border: 1px solid var(--border-soft); border-radius: 4px;
+      color: var(--ink); font-family: 'Segoe UI', system-ui, sans-serif; font-size: 12px;
+      padding: 5px 9px; width: 155px; outline: none; user-select: text; -webkit-user-select: text;
+    }
+    .note-input:focus { border-color: var(--cyan); }
+    .note-input::placeholder { color: var(--muted); }
+
     .drawer {
-      position: fixed; right: 22px; top: 72px; width: min(410px, calc(100vw - 44px));
+      position: fixed; right: 22px; top: 112px; width: min(410px, calc(100vw - 44px));
       background: rgba(9, 13, 20, 0.94); backdrop-filter: blur(16px);
       border: 1px solid var(--border); border-radius: 8px;
       padding: 16px 18px; pointer-events: auto; z-index: 12;
@@ -103,8 +132,8 @@
     .role-badge { color: var(--cyan); font-weight: 700; }
     .role-badge.viewer { color: var(--ok); }
     .toast {
-      position: fixed; left: 50%; top: 72px; transform: translateX(-50%);
-      background: rgba(11, 16, 24, 0.92); border: 1px solid var(--cyan);
+      position: fixed; left: 50%; top: 112px; transform: translateX(-50%);
+      background: rgba(11, 16, 24, 0.94); border: 1px solid var(--cyan);
       color: var(--ink); padding: 8px 16px; border-radius: 6px;
       font-family: 'JetBrains Mono', Consolas, monospace; font-size: 11.5px;
       opacity: 0; pointer-events: none; transition: opacity 0.25s ease; z-index: 20;
@@ -126,16 +155,21 @@
         <div class="pill" id="presencePill">
           <span id="presenceText">0 viewers · waiting for host</span>
         </div>
+        <div class="pill signal-on" id="studentPermPill" style="display:none">
+          <span id="studentPermText">SIGNAL · Click panel to ping</span>
+        </div>
       </div>
 
       <div class="group" id="hostControls" style="display:none">
-        <button id="btnMR" class="xr-primary" disabled>Enter MR (Passthrough)</button>
+        <button id="btnMR" class="xr-primary" disabled>Enter MR</button>
         <button id="btnVR" class="xr-secondary" disabled>Enter VR</button>
+        <button id="btnInteractive" class="mode-signal">Students: Signal (I)</button>
+        <button id="btnClearPings">Clear Pings</button>
         <button id="btnLayout">Layout: Arc</button>
         <button id="btnPalette">Palette: Silver Noir</button>
         <button id="btnReset">Reset (R)</button>
         <button id="btnShare">URLs</button>
-        <button id="btnSwitchViewer">Viewer Mode</button>
+        <button id="btnSwitchViewer">Viewer</button>
       </div>
 
       <div class="group" id="viewerControls">
@@ -148,8 +182,18 @@
     </div>
 
     <div class="row" style="align-items:flex-end">
-      <div class="hint" id="bottomHint">
-        <strong>VIEWER</strong> · Watching live manipulation from Quest 3 / Host · Press <strong>1 / 2 / 3</strong> to switch camera · <strong>H</strong> to hide HUD
+      <div style="display:flex; flex-direction:column; gap:8px; align-items:flex-start">
+        <div class="signal-bar hidden" id="signalBar">
+          <span class="signal-label">Ping Tag:</span>
+          <button class="chip selected" data-note="Look here">Look here</button>
+          <button class="chip" data-note="Too literal">Too literal</button>
+          <button class="chip" data-note="Scale">Scale</button>
+          <button class="chip" data-note="Remove?">Remove?</button>
+          <input class="note-input" id="customNoteInput" type="text" maxlength="24" placeholder="Custom note…" />
+        </div>
+        <div class="hint" id="bottomHint">
+          <strong>VIEWER</strong> · Click any panel to drop a 3D beacon · <strong>1 / 2 / 3</strong> camera · <strong>H</strong> hide HUD
+        </div>
       </div>
       <div class="group">
         <button id="btnHideHud">Hide HUD (H)</button>
@@ -171,7 +215,7 @@
       <span class="url-label">Desktop / Student Viewer</span>
       <span id="viewerUrlText">loading…</span>
     </div>
-    <p style="margin-bottom:0; font-size:11.5px">Tip: Change room anytime by appending <strong>?room=avans02</strong> (or <strong>&amp;room=avans02</strong> for Host).</p>
+    <p style="margin-bottom:0; font-size:11.5px">Modes controlled by Host (Quest 3 waist console or <strong>I</strong> key): <strong>Signal</strong> (students click to drop 3D beacons) · <strong>Co-Edit</strong> (students also drag/scale panels) · <strong>Locked</strong>.</p>
   </div>
 
   <div class="toast" id="toast"></div>

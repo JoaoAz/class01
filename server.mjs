@@ -119,7 +119,7 @@ function defaultArcPanels() {
 }
 
 const roomState = {
-  layout: 'arc', palette: 0, focusedPanel: -1, panels: defaultArcPanels(),
+  layout: 'arc', palette: 0, focusedPanel: -1, interactiveMode: 'signal', panels: defaultArcPanels(),
   host: { active: false, mode: 'desktop', head: { p: [0, 1.6, 0], q: [0, 0, 0, 1] }, hands: [{ active: false }, { active: false }] },
 };
 
@@ -182,7 +182,22 @@ server.on('upgrade', (req, socket) => {
       if (msg.layout !== undefined) roomState.layout = msg.layout;
       if (msg.palette !== undefined) roomState.palette = msg.palette;
       if (msg.focusedPanel !== undefined) roomState.focusedPanel = msg.focusedPanel;
-      broadcast(JSON.stringify({ type: 'sync', mode: roomState.host.mode, head: roomState.host.head, hands: roomState.host.hands, panels: roomState.panels, layout: roomState.layout, palette: roomState.palette, focusedPanel: roomState.focusedPanel }), ws);
+      if (msg.interactiveMode !== undefined) roomState.interactiveMode = msg.interactiveMode;
+      broadcast(JSON.stringify({
+        type: 'sync', mode: roomState.host.mode, head: roomState.host.head, hands: roomState.host.hands,
+        panels: roomState.panels, layout: roomState.layout, palette: roomState.palette,
+        focusedPanel: roomState.focusedPanel, interactiveMode: roomState.interactiveMode,
+      }), ws);
+    } else if (msg.type === 'student_ping' || msg.type === 'student_panel' || msg.type === 'clear_pings') {
+      if (msg.type === 'student_panel' && roomState.interactiveMode === 'interactive') {
+        const pl = roomState.panels[msg.panelId];
+        if (pl && pl.grab < 0) {
+          if (msg.p) pl.p = msg.p;
+          if (msg.q) pl.q = msg.q;
+          if (msg.s !== undefined) pl.s = msg.s;
+        }
+      }
+      broadcast(raw, ws);
     }
   });
   ws.on('close', () => {

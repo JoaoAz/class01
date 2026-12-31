@@ -1,7 +1,7 @@
-// Zero-dependency dual-mode live sync transport:
-// 1. Local HTTPS server mode (when /api/info exists) -> wss://<host>/ws
+// Zero-dependency dual-mode bidirectional live sync transport:
+// 1. Local HTTPS server mode (localhost:8443 / LAN:8443) -> wss://<host>/ws
 // 2. Public static hosting mode (GitHub Pages / Vercel) -> MQTT 3.1.1 over WSS
-//    with automatic failover between EMQX and HiveMQ public WSS brokers.
+//    with automatic failover (EMQX -> HiveMQ) and bidirectional Student -> Host channel.
 
 const BROKERS = [
   'wss://broker.emqx.io:8084/mqtt',
@@ -50,27 +50,18 @@ function buildPacket(typeAndFlags, body) {
 
 function mqttConnectPacket(clientId) {
   const protoName = encodeStr('MQTT');
-  const header = Uint8Array.from([
-    0x04, // MQTT 3.1.1
-    0x02, // CleanSession = 1
-    0x00, 0x28, // KeepAlive = 40s
-  ]);
-  const cid = encodeStr(clientId);
-  return buildPacket(0x10, concatBytes([protoName, header, cid]));
+  const header = Uint8Array.from([0x04, 0x02, 0x00, 0x28]);
+  return buildPacket(0x10, concatBytes([protoName, header, encodeStr(clientId)]));
 }
 
 function mqttSubscribePacket(packetId, topicFilter) {
   const pid = Uint8Array.from([(packetId >> 8) & 0xff, packetId & 0xff]);
-  const topic = encodeStr(topicFilter);
-  const qos = Uint8Array.from([0x00]);
-  return buildPacket(0x82, concatBytes([pid, topic, qos]));
+  return buildPacket(0x82, concatBytes([pid, encodeStr(topicFilter), Uint8Array.from([0x00])]));
 }
 
 function mqttPublishPacket(topic, payloadStr, retain = false) {
-  const flags = 0x30 | (retain ? 0x01 : 0x00); // QoS 0
-  const t = encodeStr(topic);
-  const p = te.encode(payloadStr);
-  return buildPacket(flags, concatBytes([t, p]));
+  const flags = 0x30 | (retain ? 0x01 : 0x00);
+  return buildPacket(flags, concatBytes([encodeStr(topic), te.encode(payloadStr)]));
 }
 
 function mqttPingPacket() {
@@ -85,10 +76,9 @@ function parseMqttPackets(buf, onPublish, onConnack) {
     let mult = 1;
     let remLen = 0;
     let pos = offset + 1;
-    let digit = 0;
     let completeVar = false;
     while (pos < buf.length) {
-      digit = buf[pos++];
+      const digit = buf[pos++];
       remLen += (digit & 0x7f) * mult;
       if ((digit & 0x80) === 0) {
         completeVar = true;
@@ -108,7 +98,7 @@ function parseMqttPackets(buf, onPublish, onConnack) {
       const tLen = (buf[bodyStart] << 8) | buf[bodyStart + 1];
       const topic = td.decode(buf.subarray(bodyStart + 2, bodyStart + 2 + tLen));
       let pStart = bodyStart + 2 + tLen;
-      if (qos > 0) pStart += 2; // skip packetId if broker sends QoS 1/2
+      if (qos > 0) pStart += 2;
       const payload = td.decode(buf.subarray(pStart, bodyEnd));
       onPublish(topic, payload);
     }
@@ -117,31 +107,49 @@ function parseMqttPackets(buf, onPublish, onConnack) {
   return buf.subarray(offset);
 }
 
+const STUDENT_COLORS = ['#3DE09A', '#FF8A5B', '#B983FF', '#5CE1E6', '#FFD166', '#FF6B9D'];
+
 export class LiveSyncClient {
-  constructor({ room = 'class01', role = 'viewer', onStatus, onSnapshot, onSync, onPresence, onHostOffline }) {
+  constructor({
+    room = 'class01',
+    role = 'viewer',
+    onStatus,
+    onSnapshot,
+    onSync,
+    onPresence,
+    onHostOffline,
+    onStudentPing,
+    onStudentPanel,
+    onClearPings,
+  }) {
     this.room = room.replace(/[^a-zA-Z0-9_-]/g, '') || 'class01';
     this.role = role;
-    this.clientId = `mbk_${Math.random().toString(36).slice(2, 10)}`;
+    this.clientId = `mbk_${Math.random().toString(36).slice(2, 8)}`;
+    this.shortTag = `S-${this.clientId.slice(-3).toUpperCase()}`;
+    this.color = STUDENT_COLORS[Math.floor(Math.random() * STUDENT_COLORS.length)];
+
     this.onStatus = onStatus || (() => {});
     this.onSnapshot = onSnapshot || (() => {});
     this.onSync = onSync || (() => {});
     this.onPresence = onPresence || (() => {});
     this.onHostOffline = onHostOffline || (() => {});
+    this.onStudentPing = onStudentPing || (() => {});
+    this.onStudentPanel = onStudentPanel || (() => {});
+    this.onClearPings = onClearPings || (() => {});
 
-    this.transport = 'detecting'; // 'local' | 'mqtt'
+    this.transport = 'detecting';
     this.ws = null;
     this.connected = false;
     this.brokerIdx = 0;
     this.pingTimer = null;
     this.presenceTimer = null;
-    this.peers = new Map(); // id -> { role, mode, lastSeen }
+    this.peers = new Map();
     this.lastRetainTime = 0;
     this.rxBuf = new Uint8Array(0);
     this.topicPrefix = `joaoaz/class01/${this.room}`;
   }
 
   async start() {
-    // Only probe local Node server on localhost or private LAN IPs (zero 404 noise on GitHub Pages / Vercel)
     const h = window.location.hostname;
     const isLocalNet = h === 'localhost' || h === '127.0.0.1' || /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h) || h.endsWith('.local');
     if (isLocalNet && window.location.port === '8443') {
@@ -182,11 +190,9 @@ export class LiveSyncClient {
       this.ws?.send(JSON.stringify({ type: 'host_state', ...payload }));
       return;
     }
-    // Online MQTT-over-WSS mode
     const raw = JSON.stringify({ ...payload, sender: this.clientId, ts: Date.now() });
     this._mqttPub(`${this.topicPrefix}/state`, raw, false);
 
-    // Periodically save retained snapshot (every 1.5s or on layout/palette/reset) so late joiners sync immediately!
     const now = performance.now();
     if (forceRetain || now - this.lastRetainTime > 1500) {
       this.lastRetainTime = now;
@@ -194,6 +200,7 @@ export class LiveSyncClient {
         layout: payload.layout,
         palette: payload.palette,
         focusedPanel: payload.focusedPanel,
+        interactiveMode: payload.interactiveMode,
         panels: payload.panels,
         host: { active: true, mode: payload.mode, head: payload.head, hands: payload.hands },
         sender: this.clientId,
@@ -201,6 +208,42 @@ export class LiveSyncClient {
       });
       this._mqttPub(`${this.topicPrefix}/snapshot`, snap, true);
     }
+  }
+
+  sendClearPings() {
+    if (!this.connected || this.role !== 'host') return;
+    const msg = JSON.stringify({ type: 'clear_pings', sender: this.clientId, ts: Date.now() });
+    if (this.transport === 'local') this.ws?.send(msg);
+    else this._mqttPub(`${this.topicPrefix}/student`, msg, false);
+  }
+
+  // Bidirectional Student -> Host (+ other viewers)
+  sendStudentPing(pingData) {
+    if (!this.connected) return;
+    const msg = JSON.stringify({
+      type: 'student_ping',
+      sender: this.clientId,
+      tag: this.shortTag,
+      color: this.color,
+      ...pingData,
+      ts: Date.now(),
+    });
+    if (this.transport === 'local') this.ws?.send(msg);
+    else this._mqttPub(`${this.topicPrefix}/student`, msg, false);
+  }
+
+  sendStudentPanel(panelData) {
+    if (!this.connected) return;
+    const msg = JSON.stringify({
+      type: 'student_panel',
+      sender: this.clientId,
+      tag: this.shortTag,
+      color: this.color,
+      ...panelData,
+      ts: Date.now(),
+    });
+    if (this.transport === 'local') this.ws?.send(msg);
+    else this._mqttPub(`${this.topicPrefix}/student`, msg, false);
   }
 
   // ---------------- LOCAL WSS MODE ----------------
@@ -222,6 +265,9 @@ export class LiveSyncClient {
       else if (msg.type === 'sync') this.onSync(msg);
       else if (msg.type === 'presence') this.onPresence(msg);
       else if (msg.type === 'host_offline') this.onHostOffline();
+      else if (msg.type === 'student_ping') this.onStudentPing(msg);
+      else if (msg.type === 'student_panel') this.onStudentPanel(msg);
+      else if (msg.type === 'clear_pings') this.onClearPings();
     };
 
     ws.onclose = () => {
@@ -244,9 +290,7 @@ export class LiveSyncClient {
 
     let opened = false;
     const connectTimeout = setTimeout(() => {
-      if (!opened) {
-        try { ws.close(); } catch {}
-      }
+      if (!opened) { try { ws.close(); } catch {} }
     }, 4500);
 
     ws.onopen = () => {
@@ -291,9 +335,7 @@ export class LiveSyncClient {
       setTimeout(() => this._connectMqtt(), 1500);
     };
 
-    ws.onerror = () => {
-      try { ws.close(); } catch {}
-    };
+    ws.onerror = () => { try { ws.close(); } catch {} };
   }
 
   _mqttPub(topic, str, retain = false) {
@@ -348,6 +390,10 @@ export class LiveSyncClient {
       this.onSync(msg);
     } else if (topic === `${this.topicPrefix}/snapshot`) {
       if (this.role === 'viewer') this.onSnapshot(msg);
+    } else if (topic === `${this.topicPrefix}/student`) {
+      if (msg.type === 'student_ping') this.onStudentPing(msg);
+      else if (msg.type === 'student_panel') this.onStudentPanel(msg);
+      else if (msg.type === 'clear_pings') this.onClearPings();
     } else if (topic.startsWith(`${this.topicPrefix}/presence/`)) {
       if (msg.id) {
         this.peers.set(msg.id, { role: msg.role || 'viewer', mode: msg.mode || 'desktop', lastSeen: Date.now() });
