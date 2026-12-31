@@ -326,7 +326,7 @@ function updateEditorialCard() {
     edKicker.textContent = `01 · WHO I AM  ·  ${beat.num} / 03  ·  ${beat.tag}`;
     edHeadline.textContent = beat.headline;
     edBody.textContent = beat.body;
-    const beatLabels = ['01 PRACTICE', '02 RESEARCH', '03 MIRROR'];
+    const beatLabels = ['01 PRACTICE', '02 RESEARCH', '03 PARADOX'];
     meta.beats.forEach((b, i) => {
       const chip = document.createElement('span');
       chip.className = 'state-chip' + (actState.whoFocus === i ? ' on' : '');
@@ -1170,7 +1170,7 @@ document.getElementById('btnCloseDrawer').addEventListener('click', () => { host
 
 async function copyText(str, label) {
   try { await navigator.clipboard.writeText(str); showToast(`${label} copied`); }
-  catch { showToast('Copy failed — select link manually'); }
+  catch { showToast('Copy failed. Select and copy the link.'); }
 }
 btnCopyViewerUrl.addEventListener('click', () => { if (currentViewerUrl) copyText(currentViewerUrl, 'Student link'); });
 btnCopyHostUrl.addEventListener('click', () => { if (role === 'host' && hostPrivateKey && currentHostUrl) copyText(currentHostUrl, 'Private Host link'); });
