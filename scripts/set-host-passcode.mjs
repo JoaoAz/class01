@@ -27,8 +27,8 @@ function generateReadablePasscode() {
 
 const provided = process.argv[2]?.trim();
 const passcode = provided || generateReadablePasscode();
-if (passcode.length < 6) {
-  console.error('Passcode must be at least 6 characters.');
+if (passcode.length < 4) {
+  console.error('Passcode must be at least 4 characters.');
   process.exit(1);
 }
 

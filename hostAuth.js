@@ -6,15 +6,15 @@
 
 const STORAGE_KEY = 'mbk_host_auth_v1';
 
-export const HOST_KEY_ID = "aafe5cdae98b";
+export const HOST_KEY_ID = "aecb33145317";
 
-export const HOST_PUBLIC_JWK = {"kty":"EC","crv":"P-256","x":"XpTiozBp8_ZmeVvdp7Msj7aGL9YiOox7CAu0Bb3txhI","y":"o74EI37Yz5ZigY5G44sYK4KhjF71rINFy26llydJGpY","ext":true};
+export const HOST_PUBLIC_JWK = {"kty":"EC","crv":"P-256","x":"BIuL11GgsWO7zKbESPbHbWL9LCrZ6eDch44ynLs1zSU","y":"47jPYb-TJOszQdNEHM64K1PuxP1her1TlmW9LTDDejY","ext":true};
 
 const HOST_ENC_KEY = {
   iter: 250000,
-  salt: "t5m3huk+ps8I09QwL2i03w==",
-  iv: "Ltq+jgK7h6d49InU",
-  ct: "QQe93ifUylXD87ERiyf72F3iUjiL08Ag92oSM7ayTGd2D/n8FDg+5D4fhBHbSYzJ1WpApbOYv5PWzGFK3Q1S8utcJrh+0DXADFAqoioqR+63IImW3nVZIzY7wcEr4/TK6lpiYdOuFPkaVTg3QY2+raBQrvnwuhWMgAVF0ykgbp5ELWDjne0PKkOfRKLLSWrv3f3ARLE85fusZy4PRJ05iBGL/Ola/muxG8Up8DAPhCq/P2HcR08ayNDqtaFqlgf44Lm94qTFPl4V/x9+RFACptSt6nMMElIQCvdjz4IY",
+  salt: "fitpJT8wts25pnAGaSUiKw==",
+  iv: "/7i8dvvtUgo3rf7O",
+  ct: "dC4pEpWVHomoWaehEjSkLLzqBsS9Dan3ZBDC+3d+gg5d/pUx1KzfsFxMRcS5pC5yZtsdiKlg2luEHQbKdy7QlgGPMkAbwPu9peBkGVqgYArjSThvdIDxyWelOw7KutkFy8h2bPU0rqCFjCpjaiEECp3haCWiJBGZeDbz5wczgJt+RsOPYPk7gKGcNEdSUmHqQd7mPYCDViVXSjbH5jeDWiLi6FnaLQVKzMXOJI5yIWLMWYZN3CKYW8cOmrwvVGcY2eDgIqSZXKZd4nE//GDacM0l0wuxtf4gjXUpTJQE",
 };
 
 const te = new TextEncoder();
